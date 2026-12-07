@@ -1054,7 +1054,7 @@
                         float mu = clamp(dot(vNormalView, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
                         float limb = 0.48 + 0.52 * pow(mu, 0.45);
                         vec3 photosphere = mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.998, 0.99), pow(mu, 0.35));
-                        gl_FragColor = vec4(photosphere * limb * 2.4, 1.0);
+                        gl_FragColor = vec4(photosphere * limb * 2.0, 1.0);
                     }
                 `
             });
@@ -1095,7 +1095,7 @@
                     const spike4 = Math.pow(Math.abs(Math.cos(angle * 2.0)), 34.0);
                     const spike8 = Math.pow(Math.abs(Math.cos(angle * 4.0 + Math.PI * 0.25)), 48.0);
                     const rayMask = smoothstepJS(0.015, 0.08, r);
-                    const rays = (spike4 * 0.62 + spike8 * 0.26) * Math.exp(-r * 3.8) * rayMask;
+                    const rays = (spike4 * 0.30 + spike8 * 0.10) * Math.exp(-r * 4.8) * rayMask;
 
                     const intensity = Math.min(1.0, (innerCorona + midScatter + outerHalo + rays) * edgeFade);
 
@@ -1112,12 +1112,12 @@
                 map: coronaTex,
                 blending: THREE.AdditiveBlending,
                 transparent: true,
-                opacity: 0.95,
+                opacity: 0.78,
                 depthWrite: false,
                 toneMapped: false
             });
             const sunCorona = new THREE.Sprite(coronaMat);
-            sunCorona.scale.set(12.2, 12.2, 1);
+            sunCorona.scale.set(9.8, 9.8, 1);
             sunMesh.add(sunCorona);
 
             // Base celestial reference orientation
@@ -1424,7 +1424,7 @@
 
                         float realWeatherCover = texture2D(liveCloudMap, vUv).r;
                         float sculptedClouds = mix(baseAlpha, baseAlpha * 0.72 + fineDetail * 0.34, 0.35);
-                        float weatherModulator = 0.35 + realWeatherCover * 1.15;
+                        float weatherModulator = 0.72 + realWeatherCover * 0.52;
                         float rawAlpha = mix(baseAlpha, clamp(sculptedClouds * weatherModulator, 0.0, 1.0), liveCloudsMix);
                         float wisps = texture2D(cloudsTexture, detailUv * vec2(2.2, 2.8) + vec2(uTime * 0.00006, 0.0)).a;
                         rawAlpha = clamp(rawAlpha * 0.88 + fineDetail * wisps * 0.12, 0.0, 1.0);
@@ -1446,7 +1446,7 @@
 
                         float absLat = abs(normal.y);
                         float polarSoften = mix(1.0, 0.75, smoothstep(0.45, 0.88, absLat));
-                        float alpha = clamp(pow(cleanCloudMask, 1.38) * 0.78 * polarSoften * horizonFade, 0.0, 0.82);
+                        float alpha = clamp(pow(cleanCloudMask, 1.38) * 0.68 * polarSoften * horizonFade, 0.0, 0.74);
 
                         float powderEffect = 1.0 - exp(-cleanCloudMask * 3.0);
                         float forwardScatter = pow(max(dot(-viewDir, sunDir), 0.0), 4.0) * (1.0 - cleanCloudMask * 0.5) * 0.16;
@@ -1569,7 +1569,7 @@
                     liveCloudCtx.save();
                     liveCloudCtx.imageSmoothingEnabled = true;
                     liveCloudCtx.imageSmoothingQuality = 'high';
-                    liveCloudCtx.filter = 'blur(10px)';
+                    liveCloudCtx.filter = 'blur(18px)';
                     liveCloudCtx.drawImage(gridCanvas, -16, -8, 544, 272);
                     liveCloudCtx.restore();
 
@@ -3671,9 +3671,9 @@
                 const gazeAlignment = Math.max(0, camForward.dot(camToSun.normalize()));
                 const zoomProximity = THREE.MathUtils.clamp((38.5 - sunDist) / 4.5, 0, 1);
                 const coronaBoost = 1.0 + zoomProximity * 0.65 + Math.pow(gazeAlignment, 4.0) * 0.45;
-                const coronaScale = 12.2 * coronaBoost;
+                const coronaScale = 9.8 * coronaBoost;
                 sunCorona.scale.set(coronaScale, coronaScale, 1);
-                coronaMat.opacity = Math.min(1.0, 0.88 + zoomProximity * 0.12 + gazeAlignment * 0.12);
+                coronaMat.opacity = Math.min(0.90, 0.72 + zoomProximity * 0.10 + gazeAlignment * 0.08);
                 coronaMat.rotation = elapsedTime * 0.03;
 
                 const camDirFromOrigin = camera.position.clone().normalize();
