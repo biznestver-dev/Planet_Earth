@@ -256,9 +256,14 @@
                     <i id="audio-icon" class="fa-solid fa-volume-xmark"></i>
                 </button>
 
-                <button id="cinematic-tour-btn" title="Режим облета столиц" class="bg-space-900/85 hover:bg-space-800 backdrop-blur-xl border border-indigo-500/30 text-indigo-300 hover:text-white px-3.5 sm:px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-medium transition-all">
+                <button id="cinematic-tour-btn" title="Плавный облет Земли с переключением ракурсов" class="bg-space-900/85 hover:bg-space-800 backdrop-blur-xl border border-indigo-500/30 text-indigo-300 hover:text-white px-3.5 sm:px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-medium transition-all">
                     <i class="fa-solid fa-film"></i>
                     <span class="hidden sm:inline">Кинотур</span>
+                </button>
+
+                <button id="record-video-btn" title="Записать кинотур в видеофайл" class="bg-space-900/85 hover:bg-red-950/80 backdrop-blur-xl border border-red-500/35 text-red-300 hover:text-white px-3.5 sm:px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-medium transition-all">
+                    <i id="record-video-icon" class="fa-solid fa-record-vinyl"></i>
+                    <span id="record-video-label" class="hidden sm:inline">Запись</span>
                 </button>
 
                 <button id="toggle-ui-btn" title="Скрыть весь интерфейс (ESC)" class="bg-space-900/85 hover:bg-space-800 backdrop-blur-xl border border-sky-500/30 text-sky-300 hover:text-white px-3.5 sm:px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-medium transition-all group">
@@ -754,7 +759,8 @@
             const renderer = new THREE.WebGLRenderer({
                 antialias: true,
                 powerPreference: "high-performance",
-                stencil: false
+                stencil: false,
+                preserveDrawingBuffer: true
             });
             const effectiveDpr = Math.min(window.devicePixelRatio, 2.0);
             renderer.setSize(window.innerWidth, window.innerHeight);
@@ -766,6 +772,7 @@
             // HDR Multi-Pass Post-Processing Composer
             let composer = null;
             let bloomPass = null;
+            let cinematicLookPass = null;
             const rt = new THREE.WebGLRenderTarget(
                 Math.floor(window.innerWidth * effectiveDpr),
                 Math.floor(window.innerHeight * effectiveDpr),
@@ -792,6 +799,58 @@
                     1.28   // threshold
                 );
                 composer.addPass(bloomPass);
+
+                if (typeof THREE.ShaderPass !== 'undefined') {
+                    cinematicLookPass = new THREE.ShaderPass({
+                        uniforms: {
+                            tDiffuse: { value: null },
+                            uTime: { value: 0 },
+                            uStrength: { value: 0 },
+                            uLetterbox: { value: 0 },
+                            uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+                        },
+                        vertexShader: `
+                            varying vec2 vUv;
+                            void main() {
+                                vUv = uv;
+                                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                            }
+                        `,
+                        fragmentShader: `
+                            uniform sampler2D tDiffuse;
+                            uniform float uTime;
+                            uniform float uStrength;
+                            uniform float uLetterbox;
+                            uniform vec2 uResolution;
+                            varying vec2 vUv;
+
+                            float grainNoise(vec2 p) {
+                                return fract(sin(dot(p, vec2(127.1, 311.7)) + uTime * 19.0) * 43758.5453);
+                            }
+
+                            void main() {
+                                vec4 source = texture2D(tDiffuse, vUv);
+                                vec3 color = source.rgb;
+                                float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+                                vec3 graded = (color - 0.5) * 1.08 + 0.5;
+                                graded += vec3(0.014, 0.006, -0.012) * (1.0 - luminance);
+                                graded += vec3(0.018, 0.008, -0.006) * luminance;
+
+                                vec2 centered = (vUv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
+                                float vignette = 1.0 - 0.17 * smoothstep(0.28, 0.90, length(centered));
+                                float grain = (grainNoise(vUv * uResolution) - 0.5) * 0.012;
+                                graded = clamp(graded * vignette + grain, 0.0, 1.0);
+
+                                float frameHeight = min(1.0, (uResolution.x / uResolution.y) / 2.39);
+                                float inFrame = step(abs(vUv.y - 0.5), frameHeight * 0.5);
+                                float frameMask = mix(1.0, inFrame, uLetterbox);
+                                vec3 cinematic = graded * frameMask;
+                                gl_FragColor = vec4(mix(color, cinematic, uStrength), source.a);
+                            }
+                        `
+                    });
+                    composer.addPass(cinematicLookPass);
+                }
             }
 
             const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -808,12 +867,25 @@
             let targetCameraDist = null;
             let isFollowingISS = false;
             let followingAircraft = null;
+            let isTourActive = false;
+            let tourIndex = 0;
+            let tourShotElapsed = 0;
+            let tourShotStartCamera = null;
+            let tourShotStartTarget = null;
+            let holdCameraTarget = false;
+            let isRecording = false;
+            let mediaRecorder = null;
+            let recordingStream = null;
+            let recordingChunks = [];
+            let recordingStartedAt = 0;
+            let recordingStartedTour = false;
             const desiredTarget = new THREE.Vector3(0, 0, 0);
 
             controls.addEventListener('start', () => {
                 targetCameraDir = null;
                 targetCameraDist = null;
                 followingAircraft = null;
+                if (isTourActive) stopCinematicTour();
                 if (isFollowingISS) {
                     isFollowingISS = false;
                 }
@@ -2935,7 +3007,7 @@
                         controls.target.add(deltaTarget);
                         camera.position.add(deltaTarget);
                     }
-                } else if (!followingAircraft) {
+                } else if (!followingAircraft && !isTourActive && !holdCameraTarget) {
                     desiredTarget.set(0, 0, 0);
                     if (controls.target.lengthSq() > 0.000001) {
                         controls.target.lerp(desiredTarget, 1.0 - Math.exp(-deltaSec * 6.0));
@@ -3553,6 +3625,7 @@
 
             function focusAircraft(marker) {
                 followingAircraft = marker;
+                holdCameraTarget = false;
                 isFollowingISS = false;
                 targetCameraDir = null;
                 targetCameraDist = null;
@@ -4209,8 +4282,10 @@
                 const city = CITIES.find(c => c.name.toLowerCase() === cityName.toLowerCase());
                 if (!city) return;
 
+                if (isTourActive) stopCinematicTour();
                 isFollowingISS = false;
                 followingAircraft = null;
+                holdCameraTarget = false;
                 controls.minDistance = defaultCameraMinDistance;
                 const cityWorldPos = new THREE.Vector3();
                 latLonToVector3(city.lat, city.lon, 0.85, cityWorldPos);
@@ -4229,7 +4304,9 @@
                     document.getElementById('iss-status').className = 'w-2 h-2 rounded-full bg-emerald-400';
                     saveSettings();
                 }
+                if (isTourActive) stopCinematicTour();
                 followingAircraft = null;
+                holdCameraTarget = false;
                 controls.minDistance = defaultCameraMinDistance;
                 isFollowingISS = enableFollow;
                 const issWorldPos = new THREE.Vector3();
@@ -4248,8 +4325,10 @@
                     document.getElementById('moon-status').className = 'w-2 h-2 rounded-full bg-emerald-400';
                     saveSettings();
                 }
+                if (isTourActive) stopCinematicTour();
                 isFollowingISS = false;
                 followingAircraft = null;
+                holdCameraTarget = false;
                 controls.minDistance = defaultCameraMinDistance;
                 const moonDir = moonMesh.position.clone().normalize();
                 const sideOffset = new THREE.Vector3(-moonDir.z, 0.18, moonDir.x).normalize().multiplyScalar(0.28);
@@ -4407,33 +4486,232 @@
                 saveSettings();
             });
 
-            // Cinematic Tour Mode
-            let isTourActive = false;
-            let tourIndex = 0;
-            let tourInterval = null;
+            const cinematicShots = [
+                { lat: 18, lon: 145, wide: true, distance: 2.35, duration: 9 },
+                { lat: 37.77, lon: -122.42, radialOffset: 0.24, eastOffset: 0.42, northOffset: 0.08, duration: 8 },
+                { lat: 35.68, lon: 139.69, radialOffset: 0.075, eastOffset: -0.13, northOffset: 0.05, duration: 7 },
+                { lat: 30.04, lon: 31.24, radialOffset: 0.055, eastOffset: 0.08, northOffset: 0.04, duration: 7 },
+                { lat: -33.87, lon: 151.21, radialOffset: 0.025, eastOffset: -0.05, northOffset: 0.015, duration: 7 },
+                { lat: 68, lon: -24, wide: true, distance: 1.95, duration: 9 }
+            ];
+
+            function getCinematicShotPose(shot) {
+                const latRad = THREE.MathUtils.degToRad(shot.lat);
+                const lonRad = THREE.MathUtils.degToRad(shot.lon);
+                const surfacePoint = latLonToVector3(shot.lat, shot.lon, GLOBE_RADIUS, new THREE.Vector3())
+                    .applyEuler(earthMesh.rotation);
+                const normal = surfacePoint.clone().normalize();
+                if (shot.wide) {
+                    return {
+                        cameraPosition: normal.multiplyScalar(shot.distance),
+                        target: new THREE.Vector3(0, 0, 0)
+                    };
+                }
+
+                const east = new THREE.Vector3(-Math.sin(lonRad), 0, -Math.cos(lonRad))
+                    .applyEuler(earthMesh.rotation).normalize();
+                const north = new THREE.Vector3(
+                    -Math.sin(latRad) * Math.cos(lonRad),
+                    Math.cos(latRad),
+                    Math.sin(latRad) * Math.sin(lonRad)
+                ).applyEuler(earthMesh.rotation).normalize();
+                const target = surfacePoint.clone().addScaledVector(normal, 0.008);
+                const cameraPosition = surfacePoint.clone()
+                    .addScaledVector(normal, shot.radialOffset)
+                    .addScaledVector(east, shot.eastOffset)
+                    .addScaledVector(north, shot.northOffset);
+                return { cameraPosition, target };
+            }
+
+            function updateCinematicLook() {
+                if (!cinematicLookPass) return;
+                const active = isTourActive || isRecording;
+                cinematicLookPass.uniforms.uStrength.value = active ? 0.92 : 0;
+                cinematicLookPass.uniforms.uLetterbox.value =
+                    active && window.innerWidth / window.innerHeight > 1.25 ? 1 : 0;
+            }
+
+            function startCinematicTour(showToast = true) {
+                if (isTourActive) return;
+                isTourActive = true;
+                isFollowingISS = false;
+                followingAircraft = null;
+                holdCameraTarget = true;
+                controls.minDistance = defaultCameraMinDistance;
+                targetCameraDir = null;
+                targetCameraDist = null;
+                tourIndex = 0;
+                tourShotElapsed = 0;
+                tourShotStartCamera = camera.position.clone();
+                tourShotStartTarget = controls.target.clone();
+                document.getElementById('cinematic-tour-btn').classList.add('bg-indigo-600', 'text-white');
+                updateCinematicLook();
+                if (showToast) {
+                    showNotification('Кинотур', 'Плавный облет Земли: общий, орбитальный и низкий ракурсы', 'fa-film');
+                }
+            }
+
+            function stopCinematicTour(showToast = true) {
+                if (!isTourActive) return;
+                isTourActive = false;
+                tourShotStartCamera = null;
+                tourShotStartTarget = null;
+                document.getElementById('cinematic-tour-btn').classList.remove('bg-indigo-600', 'text-white');
+                updateCinematicLook();
+                if (showToast) showNotification('Кинотур', 'Автоматический облет остановлен', 'fa-film');
+            }
+
+            function updateCinematicTour(deltaSeconds) {
+                if (!isTourActive || !tourShotStartCamera || !tourShotStartTarget) return;
+
+                const shot = cinematicShots[tourIndex];
+                tourShotElapsed += deltaSeconds;
+                const progress = Math.min(tourShotElapsed / shot.duration, 1);
+                const eased = progress * progress * (3 - 2 * progress);
+                const pose = getCinematicShotPose(shot);
+                const startDirection = tourShotStartCamera.clone().normalize();
+                const endDirection = pose.cameraPosition.clone().normalize();
+                const arcRotation = new THREE.Quaternion().setFromUnitVectors(startDirection, endDirection);
+                const direction = startDirection.applyQuaternion(
+                    new THREE.Quaternion().identity().slerp(arcRotation, eased)
+                ).normalize();
+                const travelArc = Math.sin(progress * Math.PI) * 0.12;
+                const distance = THREE.MathUtils.lerp(
+                    tourShotStartCamera.length(),
+                    pose.cameraPosition.length(),
+                    eased
+                ) + travelArc;
+                camera.position.copy(direction.multiplyScalar(distance));
+                controls.target.lerpVectors(tourShotStartTarget, pose.target, eased);
+
+                if (progress >= 1) {
+                    tourIndex = (tourIndex + 1) % cinematicShots.length;
+                    tourShotElapsed = 0;
+                    tourShotStartCamera.copy(camera.position);
+                    tourShotStartTarget.copy(controls.target);
+                }
+            }
+
+            function updateRecordingButton() {
+                const button = document.getElementById('record-video-btn');
+                const icon = document.getElementById('record-video-icon');
+                const label = document.getElementById('record-video-label');
+                button.classList.toggle('bg-red-600/90', isRecording);
+                button.classList.toggle('border-red-300', isRecording);
+                button.classList.toggle('text-white', isRecording);
+                button.classList.toggle('animate-pulse', isRecording);
+                icon.className = isRecording ? 'fa-solid fa-stop' : 'fa-solid fa-record-vinyl';
+                button.title = isRecording ? 'Остановить запись и скачать видео' : 'Записать кинотур в видеофайл';
+                if (!isRecording) {
+                    label.innerText = 'Запись';
+                    return;
+                }
+
+                const elapsedSeconds = Math.floor((performance.now() - recordingStartedAt) / 1000);
+                const minutes = String(Math.floor(elapsedSeconds / 60)).padStart(2, '0');
+                const seconds = String(elapsedSeconds % 60).padStart(2, '0');
+                label.innerText = `REC ${minutes}:${seconds}`;
+            }
+
+            function stopCinematicRecording() {
+                if (!isRecording) return;
+                isRecording = false;
+                updateCinematicLook();
+                updateRecordingButton();
+                if (recordingStartedTour) stopCinematicTour(false);
+                recordingStartedTour = false;
+
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    mediaRecorder.stop();
+                } else {
+                    recordingStream?.getTracks().forEach(track => track.stop());
+                }
+            }
+
+            function startCinematicRecording() {
+                if (!renderer.domElement.captureStream || typeof MediaRecorder === 'undefined') {
+                    showNotification('Запись недоступна', 'Этот браузер не поддерживает запись WebGL-видео', 'fa-triangle-exclamation');
+                    return;
+                }
+
+                let stream = null;
+                try {
+                    stream = renderer.domElement.captureStream(30);
+                    const mimeCandidates = [
+                        'video/webm;codecs=vp9',
+                        'video/webm;codecs=vp8',
+                        'video/webm',
+                        'video/mp4'
+                    ];
+                    const mimeType = typeof MediaRecorder.isTypeSupported === 'function'
+                        ? mimeCandidates.find(candidate => MediaRecorder.isTypeSupported(candidate))
+                        : '';
+                    const options = { videoBitsPerSecond: 8_000_000 };
+                    if (mimeType) options.mimeType = mimeType;
+
+                    recordingChunks = [];
+                    recordingStream = stream;
+                    mediaRecorder = new MediaRecorder(stream, options);
+                    mediaRecorder.ondataavailable = event => {
+                        if (event.data && event.data.size > 0) recordingChunks.push(event.data);
+                    };
+                    mediaRecorder.onerror = event => {
+                        const error = event.error || new Error('Unknown MediaRecorder error');
+                        console.error('Cinematic video recording failed', error);
+                        showNotification('Ошибка записи', error.message || 'Не удалось записать видео', 'fa-triangle-exclamation');
+                        stopCinematicRecording();
+                    };
+                    mediaRecorder.onstop = () => {
+                        const mimeType = mediaRecorder?.mimeType || 'video/webm';
+                        const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
+                        const video = new Blob(recordingChunks, { type: mimeType });
+                        recordingStream?.getTracks().forEach(track => track.stop());
+                        recordingStream = null;
+                        mediaRecorder = null;
+                        recordingChunks = [];
+
+                        if (video.size === 0) {
+                            showNotification('Запись пуста', 'Браузер не передал кадры видео', 'fa-triangle-exclamation');
+                            return;
+                        }
+
+                        const downloadUrl = URL.createObjectURL(video);
+                        const link = document.createElement('a');
+                        link.href = downloadUrl;
+                        link.download = `planet-earth-cinematic-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+                        showNotification('Запись готова', 'Кино-видео сохранено в загрузки', 'fa-film');
+                    };
+                    mediaRecorder.start(1000);
+                    recordingStartedAt = performance.now();
+                    isRecording = true;
+                    recordingStartedTour = !isTourActive;
+                    if (recordingStartedTour) startCinematicTour(false);
+                    updateCinematicLook();
+                    updateRecordingButton();
+                    showNotification('Запись началась', 'Идёт кинооблет; нажмите REC ещё раз, чтобы скачать видео', 'fa-record-vinyl');
+                } catch (error) {
+                    stream?.getTracks().forEach(track => track.stop());
+                    recordingStream = null;
+                    mediaRecorder = null;
+                    isRecording = false;
+                    updateRecordingButton();
+                    console.error('Unable to start cinematic video recording', error);
+                    showNotification('Запись не запустилась', error.message || 'Не удалось начать запись видео', 'fa-triangle-exclamation');
+                }
+            }
 
             document.getElementById('cinematic-tour-btn').addEventListener('click', () => {
-                isTourActive = !isTourActive;
-                const btn = document.getElementById('cinematic-tour-btn');
-                if (tourInterval) {
-                    clearInterval(tourInterval);
-                    tourInterval = null;
-                }
-                if (isTourActive) {
-                    btn.classList.add('bg-indigo-600', 'text-white');
-                    autoRotateToggle.checked = false;
-                    showNotification('Кинотур', 'Запущен автоматический облет столиц мира', 'fa-film');
-                    focusCity(CITIES[tourIndex % 5].name);
-                    tourIndex++;
-                    tourInterval = setInterval(() => {
-                        const targetCity = CITIES[tourIndex % 5];
-                        focusCity(targetCity.name);
-                        tourIndex++;
-                    }, 5000);
-                } else {
-                    btn.classList.remove('bg-indigo-600', 'text-white');
-                    showNotification('Кинотур', 'Режим облета остановлен', 'fa-film');
-                }
+                if (isTourActive) stopCinematicTour();
+                else startCinematicTour();
+            });
+
+            document.getElementById('record-video-btn').addEventListener('click', () => {
+                if (isRecording) stopCinematicRecording();
+                else startCinematicRecording();
             });
 
             // Enhanced Web Audio API Orbital Station Ambient
@@ -4553,6 +4831,7 @@
                 stormFlashMaterial.uniforms.uTime.value = elapsedTime;
                 auroraMaterial.uniforms.uTime.value = elapsedTime;
                 starsMat.uniforms.uTime.value = elapsedTime;
+                if (cinematicLookPass) cinematicLookPass.uniforms.uTime.value = elapsedTime;
                 updateAircraftNavigationLights(elapsedTime);
 
                 if (beaconGroup.visible) {
@@ -4572,6 +4851,7 @@
                 if (currentTime - lastTime >= 1000) {
                     fpsCounter.innerText = frameCount;
                     updateClockDisplay();
+                    if (isRecording) updateRecordingButton();
                     frameCount = 0;
                     lastTime = currentTime;
                 }
@@ -4587,6 +4867,7 @@
                 }
 
                 updateCelestialPositions(delta);
+                updateCinematicTour(delta);
 
                 const camToSun = sunMesh.position.clone().sub(camera.position);
                 const sunDist = camToSun.length();
@@ -4608,7 +4889,7 @@
                 starsMat.uniforms.uExposure.value = starExposure;
                 milkyWayMat.uniforms.uExposure.value = starExposure * 0.94;
 
-                if (!isFollowingISS && targetCameraDir && targetCameraDist !== null) {
+                if (!isFollowingISS && !isTourActive && targetCameraDir && targetCameraDist !== null) {
                     const currentDist = camera.position.length();
                     const currentDir = camera.position.clone().normalize();
                     const lerpFactor = 1.0 - Math.exp(-delta * 4.5);
@@ -4649,6 +4930,8 @@
                 if (composer) {
                     composer.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
                 }
+                updateCinematicLook();
+                if (cinematicLookPass) cinematicLookPass.uniforms.uResolution.value.set(w, h);
                 if (bloomPass) {
                     bloomPass.resolution.set(Math.floor(w * dpr), Math.floor(h * dpr));
                 }
