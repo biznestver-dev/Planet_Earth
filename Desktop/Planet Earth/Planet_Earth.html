@@ -1307,11 +1307,12 @@
                         vec3 rawDay = enrichedAlbedo * sunTint * (geomLight * reliefShade * 0.96 * cloudShadow + 0.006);
                         vec3 daySide = rawDay / (1.0 + rawDay * 0.10);
 
-                        float nightFactor = smoothstep(0.04, -0.14, sunOrientation);
+                        float nightFactor = smoothstep(0.08, -0.18, sunOrientation);
                         float cityLuma = max(nightSample.r, max(nightSample.g, nightSample.b));
-                        float cityMask = smoothstep(0.08, 0.52, cityLuma);
-                        float softCore = smoothstep(0.12, 0.85, nightSample.r);
-                        float coreIntensity = mix(softCore * 0.65, pow(softCore, 1.15), 0.65) * cityMask;
+                        float cityMask = smoothstep(0.055, 0.48, cityLuma);
+                        float softCore = smoothstep(0.09, 0.88, nightSample.r);
+                        float coreIntensity = mix(softCore * 0.72, pow(softCore, 1.08), 0.72) * cityMask;
+                        float cityTwinkle = 0.94 + 0.06 * sin(uTime * 2.0 + vLocalDir.x * 70.0 + vLocalDir.z * 42.0);
 
                         vec2 cityTexel = vec2(0.0014, 0.0028);
                         float nBlur = (
@@ -1322,11 +1323,11 @@
                         ) * 0.25;
                         float urbanHalo = smoothstep(0.10, 0.60, nBlur) * 0.52;
 
-                        vec3 warmCityHue = mix(vec3(1.0, 0.46, 0.10), vec3(1.0, 0.88, 0.58), smoothstep(0.20, 0.85, nightSample.r));
-                        vec3 rawCityLights = (warmCityHue * coreIntensity * 2.45 + vec3(1.0, 0.58, 0.20) * urbanHalo) * nightFactor * lightsIntensity;
+                        vec3 warmCityHue = mix(vec3(1.0, 0.38, 0.07), vec3(1.0, 0.82, 0.48), smoothstep(0.16, 0.82, nightSample.r));
+                        vec3 rawCityLights = (warmCityHue * coreIntensity * 2.85 * cityTwinkle + vec3(1.0, 0.50, 0.16) * urbanHalo * 0.78) * nightFactor * lightsIntensity;
                         vec3 cityLights = rawCityLights / (1.0 + rawCityLights * 0.35);
 
-                        vec3 nightAmbient = enrichedAlbedo * vec3(0.012, 0.020, 0.036) * (1.0 - geomLight);
+                        vec3 nightAmbient = enrichedAlbedo * vec3(0.010, 0.018, 0.032) * (1.0 - geomLight);
 
                         float mu = clamp(dot(geomNormal, viewDir), 0.0, 1.0);
                         float fresnel = pow(1.0 - mu, 5.2);
@@ -1337,7 +1338,9 @@
                         vec3 sunsetTint   = vec3(0.65, 0.62, 0.85);
                         vec3 scatterColor = mix(rayleighBlue, sunsetTint, atmosSunset * 0.25);
 
-                        vec3 aerialPerspective = scatterColor * fresnel * 0.88 * atmosDayMask;
+                        float sunsetCore = smoothstep(-0.035, 0.018, sunOrientation) * (1.0 - smoothstep(0.018, 0.095, sunOrientation));
+                        vec3 orangeTerminator = vec3(1.00, 0.42, 0.18) * sunsetCore * pow(fresnel, 1.4) * 0.52;
+                        vec3 aerialPerspective = scatterColor * fresnel * 1.06 * atmosDayMask + orangeTerminator;
 
                         vec3 finalColor = mix(daySide + nightAmbient, scatterColor * 0.75, fresnel * 0.28 * atmosDayMask) + aerialPerspective + cityLights;
                         gl_FragColor = vec4(finalColor, 1.0);
@@ -1423,6 +1426,8 @@
                         float sculptedClouds = mix(baseAlpha, baseAlpha * 0.72 + fineDetail * 0.34, 0.35);
                         float weatherModulator = 0.35 + realWeatherCover * 1.15;
                         float rawAlpha = mix(baseAlpha, clamp(sculptedClouds * weatherModulator, 0.0, 1.0), liveCloudsMix);
+                        float wisps = texture2D(cloudsTexture, detailUv * vec2(2.2, 2.8) + vec2(uTime * 0.00006, 0.0)).a;
+                        rawAlpha = clamp(rawAlpha * 0.88 + fineDetail * wisps * 0.12, 0.0, 1.0);
 
                         float camDist = length(cameraPosition - vWorldPos);
                         float zoomFeather = mix(0.86, 0.94, smoothstep(1.8, 0.95, camDist));
@@ -1441,7 +1446,7 @@
 
                         float absLat = abs(normal.y);
                         float polarSoften = mix(1.0, 0.75, smoothstep(0.45, 0.88, absLat));
-                        float alpha = clamp(pow(cleanCloudMask, 1.45) * 0.74 * polarSoften * horizonFade, 0.0, 0.76);
+                        float alpha = clamp(pow(cleanCloudMask, 1.38) * 0.78 * polarSoften * horizonFade, 0.0, 0.82);
 
                         float powderEffect = 1.0 - exp(-cleanCloudMask * 3.0);
                         float forwardScatter = pow(max(dot(-viewDir, sunDir), 0.0), 4.0) * (1.0 - cleanCloudMask * 0.5) * 0.16;
@@ -1452,7 +1457,7 @@
 
                         float nightFade = smoothstep(-0.08, 0.04, sunOrientation);
 
-                        vec3 cloudColor = min(sunsetCloudTint * dayLighting * selfShadow * (0.86 + 0.16 * powderEffect) + vec3(forwardScatter * dayLighting), vec3(0.96));
+                        vec3 cloudColor = min(sunsetCloudTint * dayLighting * selfShadow * (0.82 + 0.20 * powderEffect) + vec3(forwardScatter * dayLighting), vec3(0.98));
                         alpha *= nightFade;
 
                         gl_FragColor = vec4(cloudColor, alpha);
@@ -1954,21 +1959,23 @@
                         vec3 sunDir = normalize(sunDirection);
 
                         float viewAlignment = clamp(-dot(normal, viewDir), 0.0, 1.0);
-                        float glowFalloff = pow(viewAlignment, 4.2) * 1.45;
+                        float glowFalloff = pow(viewAlignment, 3.85) * 1.62;
 
                         float sunAngle = dot(normal, sunDir);
                         float dayMask = smoothstep(-0.22, 0.25, sunAngle);
 
-                        float terminatorBand = smoothstep(-0.14, 0.0, sunAngle) * (1.0 - smoothstep(0.0, 0.14, sunAngle));
+                        float terminatorBand = smoothstep(-0.16, -0.02, sunAngle) * (1.0 - smoothstep(-0.02, 0.16, sunAngle));
                         float cosTheta = max(dot(-viewDir, sunDir), 0.0);
                         float mieForward = pow(cosTheta, 5.0) * 0.24;
 
-                        vec3 brightSkyBlue  = vec3(0.24, 0.68, 1.00);
-                        vec3 deepCobaltBlue = vec3(0.05, 0.34, 0.96);
-                        vec3 twilightGlow   = vec3(0.52, 0.58, 0.95);
+                        vec3 brightSkyBlue  = vec3(0.18, 0.72, 1.00);
+                        vec3 deepCobaltBlue = vec3(0.035, 0.28, 0.92);
+                        vec3 twilightGlow   = vec3(0.50, 0.48, 0.92);
+                        vec3 sunsetAmber    = vec3(1.00, 0.34, 0.12);
 
                         vec3 rayleighCol = mix(deepCobaltBlue, brightSkyBlue, smoothstep(0.15, 0.65, viewAlignment));
-                        vec3 atmColor = mix(rayleighCol, twilightGlow, clamp(terminatorBand * 0.30 + mieForward, 0.0, 0.45));
+                        vec3 twilightColor = mix(twilightGlow, sunsetAmber, terminatorBand * 0.32);
+                        vec3 atmColor = mix(rayleighCol, twilightColor, clamp(terminatorBand * 0.52 + mieForward, 0.0, 0.58));
 
                         vec3 nightAirglow = vec3(0.018, 0.09, 0.16) * (1.0 - dayMask) * pow(viewAlignment, 4.8) * 0.35;
                         vec3 finalAtm = atmColor * glowFalloff * (dayMask * 1.25 + mieForward * dayMask) + nightAirglow;
@@ -2498,7 +2505,51 @@
             stbdNavLight.position.set(1.62, 0, 0);
 
             issGroup.add(issNavLight, portNavLight, stbdNavLight);
+
+            const commDishMat = new THREE.MeshStandardMaterial({
+                color: 0xcbd5e1,
+                metalness: 0.72,
+                roughness: 0.30,
+                emissive: 0x172554,
+                emissiveIntensity: 0.12
+            });
+            [-0.42, 0.42].forEach((x) => {
+                [-0.46, 0.46].forEach((z) => {
+                    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.18, 8), issGoldFoilMat);
+                    mast.position.set(x, 0.16, z);
+                    mast.rotation.z = x < 0 ? -0.18 : 0.18;
+                    issGroup.add(mast);
+
+                    const dish = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), commDishMat);
+                    dish.position.set(x, 0.26, z);
+                    dish.scale.set(1.0, 0.28, 1.0);
+                    dish.rotation.x = z < 0 ? -0.28 : 0.28;
+                    issGroup.add(dish);
+                });
+            });
+
+            const issBeaconMat = new THREE.MeshBasicMaterial({
+                color: new THREE.Color(2.4, 0.18, 0.12),
+                toneMapped: false
+            });
+            const issBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), issBeaconMat);
+            issBeacon.position.set(0.05, 0.23, 0.26);
+            issGroup.add(issBeacon);
             issGroup.scale.setScalar(ISS_VISUAL_SCALE);
+
+            const issOrbitPositions = new Float32Array(96 * 3);
+            const issOrbitGeometry = new THREE.BufferGeometry();
+            issOrbitGeometry.setAttribute('position', new THREE.BufferAttribute(issOrbitPositions, 3));
+            const issOrbitMaterial = new THREE.LineBasicMaterial({
+                color: 0xffb44d,
+                transparent: true,
+                opacity: 0.40,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            const issOrbitLine = new THREE.LineLoop(issOrbitGeometry, issOrbitMaterial);
+            issOrbitLine.visible = issVisible;
+            scene.add(issOrbitLine);
 
             // =========================================================================
             // JITTER-FREE ORBITAL PROPAGATOR
@@ -2604,6 +2655,17 @@
             function updateISSStateAndMesh(sunDirWorld, deltaSec = 0.016) {
                 const targetNow = computeISSTargetLocalState(simTimestamp);
                 const targetAhead = computeISSTargetLocalState(simTimestamp + 1000);
+
+                for (let i = 0; i < 96; i++) {
+                    const orbitTime = simTimestamp + (i / 96) * ISS_PERIOD_SEC * 1000;
+                    const orbitState = computeISSTargetLocalState(orbitTime);
+                    const orbitRadius = GLOBE_RADIUS * (1 + (orbitState.altitudeKm / EARTH_RADIUS_KM) * 0.45);
+                    const orbitPos = orbitState.unitDir.clone().multiplyScalar(orbitRadius).applyEuler(earthMesh.rotation);
+                    issOrbitPositions[i * 3] = orbitPos.x;
+                    issOrbitPositions[i * 3 + 1] = orbitPos.y;
+                    issOrbitPositions[i * 3 + 2] = orbitPos.z;
+                }
+                issOrbitGeometry.attributes.position.needsUpdate = true;
 
                 const blendAlpha = timeLapseSpeed > 0
                     ? 1.0
@@ -3427,6 +3489,7 @@
             document.getElementById('toggle-iss').addEventListener('click', () => {
                 issVisible = !issVisible;
                 issGroup.visible = issVisible;
+                issOrbitLine.visible = issVisible;
                 if (!issVisible) isFollowingISS = false;
                 const issEl = document.getElementById('iss-floating-label');
                 if (issEl && !issVisible) issEl.style.display = 'none';
@@ -3604,6 +3667,7 @@
                 if (issGroup.visible) {
                     const issPulse = 0.75 + 0.35 * Math.sin(elapsedTime * 4.5);
                     issNavLight.scale.setScalar(issPulse);
+                    issBeacon.scale.setScalar(0.70 + 0.65 * Math.max(0.0, Math.sin(elapsedTime * 7.0)));
                 }
 
                 frameCount++;
