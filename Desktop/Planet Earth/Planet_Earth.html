@@ -1527,29 +1527,50 @@
                         return fract(p.x * p.y);
                     }
 
+                    float flashEvents(vec2 uv) {
+                        vec2 eventUv = uv * vec2(24.0, 12.0);
+                        vec2 baseCell = floor(eventUv);
+                        vec2 localPosition = fract(eventUv);
+                        float field = 0.0;
+
+                        for (int y = -1; y <= 1; y++) {
+                            for (int x = -1; x <= 1; x++) {
+                                vec2 offset = vec2(float(x), float(y));
+                                vec2 cell = baseCell + offset;
+                                if (cell.y < 0.0 || cell.y >= 12.0) continue;
+
+                                vec2 eventId = vec2(mod(cell.x + 24.0, 24.0), cell.y);
+                                float seed = hash21(eventId);
+                                vec2 center = vec2(
+                                    0.24 + hash21(eventId + vec2(11.0, 7.0)) * 0.52,
+                                    0.24 + hash21(eventId + vec2(23.0, 13.0)) * 0.52
+                                );
+                                vec2 delta = localPosition - offset - center;
+                                float radius = 0.18 + seed * 0.10;
+                                float shape = exp(-dot(delta, delta) / (radius * radius * 1.5));
+                                float cycle = 3.0 + seed * 5.0;
+                                float age = mod(uTime + hash21(eventId + vec2(17.0, 29.0)) * cycle, cycle);
+                                float pulse = exp(-age * 19.0)
+                                    + 0.30 * exp(-pow((age - 0.12) * 22.0, 2.0));
+                                field = max(field, shape * pulse);
+                            }
+                        }
+
+                        return field;
+                    }
+
                     void main() {
                         vec3 normal = normalize(vNormalWorld);
                         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-                        float storm = smoothstep(0.10, 0.62, texture2D(stormMap, vUv).r);
+                        float storm = smoothstep(0.04, 0.72, texture2D(stormMap, vUv).a);
                         float night = 1.0 - smoothstep(-0.16, 0.10, dot(normal, normalize(sunDirection)));
                         float horizon = smoothstep(0.10, 0.48, dot(normal, viewDir));
-                        vec2 cellUv = vUv * vec2(24.0, 12.0);
-                        vec2 cellId = floor(cellUv);
-                        vec2 cellPosition = fract(cellUv);
-                        float cellSeed = hash21(cellId);
-                        float cycle = 2.5 + cellSeed * 4.5;
-                        float pulseTime = mod(uTime + hash21(cellId + vec2(17.0, 29.0)) * cycle, cycle);
-                        float cellEdge = smoothstep(0.0, 0.10, min(
-                            min(cellPosition.x, 1.0 - cellPosition.x),
-                            min(cellPosition.y, 1.0 - cellPosition.y)
-                        ));
-                        float flash = exp(-pulseTime * 16.0);
-                        flash += 0.32 * exp(-pow((pulseTime - 0.13) * 18.0, 2.0));
-                        float cloudGlow = storm * cellEdge * flash * night * horizon;
+                        float flash = flashEvents(vUv);
+                        float cloudGlow = storm * storm * flash * night * horizon;
                         if (cloudGlow < 0.012) discard;
 
-                        vec3 flashColor = mix(vec3(0.24, 0.44, 0.78), vec3(0.78, 0.88, 1.0), clamp(flash, 0.0, 1.0));
-                        gl_FragColor = vec4(flashColor * cloudGlow * 0.55, cloudGlow * 0.22);
+                        vec3 flashColor = mix(vec3(0.54, 0.68, 0.88), vec3(0.90, 0.96, 1.0), clamp(flash, 0.0, 1.0));
+                        gl_FragColor = vec4(flashColor, cloudGlow * 0.48);
                     }
                 `,
                 transparent: true,
