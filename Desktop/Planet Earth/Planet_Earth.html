@@ -1475,6 +1475,79 @@
             cloudsMesh.visible = cloudsVisible;
             scene.add(cloudsMesh);
 
+            const stormCanvas = document.createElement('canvas');
+            stormCanvas.width = 512;
+            stormCanvas.height = 256;
+            const stormCtx = stormCanvas.getContext('2d');
+            const stormTexture = new THREE.CanvasTexture(stormCanvas);
+            stormTexture.wrapS = THREE.RepeatWrapping;
+            stormTexture.wrapT = THREE.ClampToEdgeWrapping;
+            stormTexture.minFilter = THREE.LinearFilter;
+            stormTexture.magFilter = THREE.LinearFilter;
+            let hasStormCells = false;
+
+            const stormFlashMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    stormMap: { value: stormTexture },
+                    sunDirection: { value: new THREE.Vector3(1, 0.5, 0.8).normalize() },
+                    uTime: { value: 0.0 }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    varying vec3 vNormalWorld;
+                    varying vec3 vWorldPos;
+                    void main() {
+                        vUv = uv;
+                        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+                        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                        vWorldPos = worldPosition.xyz;
+                        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+                    }
+                `,
+                fragmentShader: `
+                    varying vec2 vUv;
+                    varying vec3 vNormalWorld;
+                    varying vec3 vWorldPos;
+                    uniform sampler2D stormMap;
+                    uniform vec3 sunDirection;
+                    uniform float uTime;
+
+                    float hash21(vec2 p) {
+                        p = fract(p * vec2(123.34, 456.21));
+                        p += dot(p, p + 45.32);
+                        return fract(p.x * p.y);
+                    }
+
+                    void main() {
+                        vec3 normal = normalize(vNormalWorld);
+                        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                        float storm = texture2D(stormMap, vUv).r;
+                        float night = 1.0 - smoothstep(-0.16, 0.10, dot(normal, normalize(sunDirection)));
+                        float horizon = smoothstep(0.10, 0.48, dot(normal, viewDir));
+                        float cellSeed = hash21(floor(vUv * vec2(24.0, 12.0)));
+                        float flashPhase = uTime * (2.1 + cellSeed * 2.4) + cellSeed * 31.7;
+                        float flash = pow(max(sin(flashPhase), 0.0), 28.0);
+                        flash += 0.55 * pow(max(sin(flashPhase * 0.47 + 1.7), 0.0), 48.0);
+                        float glow = storm * flash * night * horizon;
+                        if (glow < 0.012) discard;
+
+                        vec3 flashColor = mix(vec3(0.20, 0.48, 1.0), vec3(0.78, 0.91, 1.0), clamp(flash * 1.5, 0.0, 1.0));
+                        gl_FragColor = vec4(flashColor * glow * 0.9, glow * 0.42);
+                    }
+                `,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.FrontSide,
+                toneMapped: false
+            });
+            const stormFlashMesh = new THREE.Mesh(new THREE.SphereGeometry(0.858, 128, 128), stormFlashMaterial);
+            stormFlashMesh.rotation.z = THREE.MathUtils.degToRad(23.4);
+            stormFlashMesh.rotation.y = INITIAL_EARTH_ROT_Y;
+            stormFlashMesh.visible = false;
+            stormFlashMesh.renderOrder = 2;
+            scene.add(stormFlashMesh);
+
             // =========================================================================
             // REAL-TIME GLOBAL CLOUD COVER ENGINE
             // =========================================================================
@@ -1503,6 +1576,12 @@
 
             async function updateGlobalRealTimeClouds(silent = true) {
                 try {
+                    let openMeteoUpdated = false;
+                    let rainViewerUpdated = false;
+                    stormCtx.clearRect(0, 0, stormCanvas.width, stormCanvas.height);
+                    stormCtx.filter = 'blur(3px)';
+                    stormCtx.globalCompositeOperation = 'lighter';
+                    let foundStormCells = false;
                     const cols = 24;
                     const rows = 12;
                     const lats = [];
@@ -1517,64 +1596,110 @@
                         }
                     }
 
-                    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&current=cloud_cover,precipitation`;
-                    const res = await fetch(url);
-                    if (!res.ok) throw new Error('Open-Meteo grid HTTP ' + res.status);
-                    const data = await res.json();
-                    const list = Array.isArray(data) ? data : [data];
-
-                    const gridCanvas = document.createElement('canvas');
-                    gridCanvas.width = cols + 1;
-                    gridCanvas.height = rows;
-                    const gCtx = gridCanvas.getContext('2d');
-                    const gImg = gCtx.createImageData(cols + 1, rows);
-
-                    let northSum = 0, southSum = 0;
-                    for (let c = 0; c < cols; c++) {
-                        const nEntry = list[c];
-                        const nCov = Math.min(100, (nEntry?.current?.cloud_cover ?? 45) + ((nEntry?.current?.precipitation ?? 0) > 0.1 ? 22 : 0));
-                        northSum += nCov;
-
-                        const sEntry = list[(rows - 1) * cols + c];
-                        const sCov = Math.min(100, (sEntry?.current?.cloud_cover ?? 45) + ((sEntry?.current?.precipitation ?? 0) > 0.1 ? 22 : 0));
-                        southSum += sCov;
+                    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&current=cloud_cover,precipitation,weather_code`;
+                    let data;
+                    try {
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Open-Meteo grid HTTP ' + res.status);
+                        data = await res.json();
+                    } catch (error) {
+                        console.warn('Open-Meteo storm grid unavailable:', error);
                     }
-                    const northPolarVal = Math.round(((northSum / cols) / 100) * 255);
-                    const southPolarVal = Math.round(((southSum / cols) / 100) * 255);
+                    if (data) {
+                        const list = Array.isArray(data) ? data : [data];
 
-                    for (let r = 0; r < rows; r++) {
-                        const polarBlend = (r === 0 || r === rows - 1) ? 0.85 : ((r === 1 || r === rows - 2) ? 0.35 : 0.0);
-                        const capVal = (r < rows / 2) ? northPolarVal : southPolarVal;
+                        const gridCanvas = document.createElement('canvas');
+                        gridCanvas.width = cols + 1;
+                        gridCanvas.height = rows;
+                        const gCtx = gridCanvas.getContext('2d');
+                        const gImg = gCtx.createImageData(cols + 1, rows);
 
-                        for (let c = 0; c <= cols; c++) {
-                            const srcCol = c % cols;
-                            const idx = r * cols + srcCol;
-                            const entry = list[idx];
-                            const coverPct = entry?.current?.cloud_cover ?? 45;
-                            const precip = entry?.current?.precipitation ?? 0;
+                        let northSum = 0, southSum = 0;
+                        for (let c = 0; c < cols; c++) {
+                            const nEntry = list[c];
+                            const nCov = Math.min(100, (nEntry?.current?.cloud_cover ?? 45) + ((nEntry?.current?.precipitation ?? 0) > 0.1 ? 22 : 0));
+                            northSum += nCov;
 
-                            const totalCover = Math.min(100, coverPct + (precip > 0.1 ? 22 : 0));
-                            const cellVal = Math.round((totalCover / 100) * 255);
-                            const val = Math.round(cellVal * (1.0 - polarBlend) + capVal * polarBlend);
-
-                            const pIdx = (r * (cols + 1) + c) * 4;
-                            gImg.data[pIdx]     = val;
-                            gImg.data[pIdx + 1] = val;
-                            gImg.data[pIdx + 2] = val;
-                            gImg.data[pIdx + 3] = 255;
+                            const sEntry = list[(rows - 1) * cols + c];
+                            const sCov = Math.min(100, (sEntry?.current?.cloud_cover ?? 45) + ((sEntry?.current?.precipitation ?? 0) > 0.1 ? 22 : 0));
+                            southSum += sCov;
                         }
-                    }
-                    gCtx.putImageData(gImg, 0, 0);
+                        const northPolarVal = Math.round(((northSum / cols) / 100) * 255);
+                        const southPolarVal = Math.round(((southSum / cols) / 100) * 255);
 
-                    liveCloudCtx.save();
-                    liveCloudCtx.imageSmoothingEnabled = true;
-                    liveCloudCtx.imageSmoothingQuality = 'high';
-                    liveCloudCtx.filter = 'blur(18px)';
-                    liveCloudCtx.drawImage(gridCanvas, -16, -8, 544, 272);
-                    liveCloudCtx.restore();
+                        for (let r = 0; r < rows; r++) {
+                            const polarBlend = (r === 0 || r === rows - 1) ? 0.85 : ((r === 1 || r === rows - 2) ? 0.35 : 0.0);
+                            const capVal = (r < rows / 2) ? northPolarVal : southPolarVal;
+
+                            for (let c = 0; c <= cols; c++) {
+                                const srcCol = c % cols;
+                                const idx = r * cols + srcCol;
+                                const entry = list[idx];
+                                const coverPct = entry?.current?.cloud_cover ?? 45;
+                                const precip = entry?.current?.precipitation ?? 0;
+
+                                const totalCover = Math.min(100, coverPct + (precip > 0.1 ? 22 : 0));
+                                const cellVal = Math.round((totalCover / 100) * 255);
+                                const val = Math.round(cellVal * (1.0 - polarBlend) + capVal * polarBlend);
+                                const weatherCode = entry?.current?.weather_code ?? 0;
+                                const thunderstorm = weatherCode === 95 || weatherCode === 96 || weatherCode === 99;
+                                const stormIntensity = coverPct >= 55 && thunderstorm
+                                    ? (weatherCode === 99 ? 1.0 : 0.82)
+                                    : coverPct >= 55 && precip >= 1.5 ? 0.68
+                                    : coverPct >= 55 && precip >= 0.4 ? 0.40
+                                    : 0.0;
+
+                                const pIdx = (r * (cols + 1) + c) * 4;
+                                gImg.data[pIdx]     = val;
+                                gImg.data[pIdx + 1] = val;
+                                gImg.data[pIdx + 2] = val;
+                                gImg.data[pIdx + 3] = 255;
+
+                                if (stormIntensity > 0 && c < cols) {
+                                    foundStormCells = true;
+                                    const lat = 77 - (r / (rows - 1)) * 154;
+                                    const lon = -180 + (srcCol / cols) * 360;
+                                    const px = ((lon + 180) / 360) * stormCanvas.width;
+                                    const py = ((90 - lat) / 180) * stormCanvas.height;
+                                    const radius = thunderstorm ? 15 : 11;
+                                    const gradient = stormCtx.createRadialGradient(px, py, 1, px, py, radius);
+                                    gradient.addColorStop(0, `rgba(255,255,255,${stormIntensity})`);
+                                    gradient.addColorStop(0.55, `rgba(255,255,255,${stormIntensity * 0.55})`);
+                                    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+                                    stormCtx.fillStyle = gradient;
+                                    stormCtx.beginPath();
+                                    stormCtx.arc(px, py, radius, 0, Math.PI * 2);
+                                    stormCtx.fill();
+                                    if (px < radius) {
+                                        stormCtx.beginPath();
+                                        stormCtx.arc(px + stormCanvas.width, py, radius, 0, Math.PI * 2);
+                                        stormCtx.fill();
+                                    } else if (px > stormCanvas.width - radius) {
+                                        stormCtx.beginPath();
+                                        stormCtx.arc(px - stormCanvas.width, py, radius, 0, Math.PI * 2);
+                                        stormCtx.fill();
+                                    }
+                                }
+                            }
+                        }
+                        gCtx.putImageData(gImg, 0, 0);
+
+                        liveCloudCtx.save();
+                        liveCloudCtx.imageSmoothingEnabled = true;
+                        liveCloudCtx.imageSmoothingQuality = 'high';
+                        liveCloudCtx.filter = 'blur(18px)';
+                        liveCloudCtx.drawImage(gridCanvas, -16, -8, 544, 272);
+                        liveCloudCtx.restore();
+                        openMeteoUpdated = true;
+                    }
+                    stormCtx.filter = 'none';
+                    stormCtx.globalCompositeOperation = 'source-over';
+                    hasStormCells = foundStormCells;
+                    stormFlashMesh.visible = cloudsVisible && hasStormCells;
 
                     try {
                         const rvMetaRes = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+                        if (!rvMetaRes.ok) throw new Error('RainViewer metadata HTTP ' + rvMetaRes.status);
                         const rvMeta = await rvMetaRes.json();
                         const past = rvMeta?.radar?.past;
                         if (past && past.length > 0) {
@@ -1622,22 +1747,39 @@
                             }
                             rCtx.putImageData(rData, 0, 0);
 
+                            stormCtx.save();
+                            stormCtx.globalCompositeOperation = 'lighter';
+                            stormCtx.filter = 'blur(2px)';
+                            stormCtx.drawImage(radarCanvas, 0, 0);
+                            stormCtx.restore();
+                            hasStormCells = hasStormCells || rData.data.some((value, index) => index % 4 === 3 && value > 32);
+                            stormFlashMesh.visible = cloudsVisible && hasStormCells;
+
                             liveCloudCtx.save();
                             liveCloudCtx.globalCompositeOperation = 'screen';
                             liveCloudCtx.filter = 'blur(5px)';
                             liveCloudCtx.drawImage(radarCanvas, 0, 0);
                             liveCloudCtx.restore();
+                            rainViewerUpdated = true;
                         }
-                    } catch (e) {
-                        // Radar fusion optional
+                    } catch (error) {
+                        console.warn('RainViewer storm radar unavailable:', error);
                     }
 
                     liveCloudTexture.needsUpdate = true;
+                    stormTexture.needsUpdate = true;
                     if (!silent) {
-                        showNotification('Живые облака (API)', 'Облачный покров планеты синхронизирован с реальной погодой', 'fa-cloud-sun');
+                        const sourceLabel = openMeteoUpdated && rainViewerUpdated
+                            ? 'Облачность и осадки синхронизированы'
+                            : openMeteoUpdated
+                                ? 'Грозовые ячейки обновлены по Open-Meteo'
+                                : rainViewerUpdated
+                                    ? 'Осадки обновлены по RainViewer'
+                                    : 'Погодные источники временно недоступны';
+                        showNotification('Метеоданные', sourceLabel, 'fa-cloud-sun');
                     }
                 } catch (err) {
-                    // Keep existing texture on network failure
+                    console.warn('Global weather layer update failed:', err);
                 }
             }
 
@@ -3173,6 +3315,7 @@
 
                 earthShaderMaterial.uniforms.sunDirection.value.copy(sunDir);
                 cloudsShaderMaterial.uniforms.sunDirection.value.copy(sunDir);
+                stormFlashMaterial.uniforms.sunDirection.value.copy(sunDir);
                 atmosphereMaterial.uniforms.sunDirection.value.copy(sunDir);
                 auroraMaterial.uniforms.sunDirection.value.copy(sunDir);
 
@@ -3259,6 +3402,7 @@
                 setTimeLapseSpeed(0);
                 earthMesh.rotation.y = INITIAL_EARTH_ROT_Y;
                 cloudsMesh.rotation.y = INITIAL_EARTH_ROT_Y;
+                stormFlashMesh.rotation.y = INITIAL_EARTH_ROT_Y;
                 radarMesh.rotation.y = INITIAL_EARTH_ROT_Y;
                 atmosphereMesh.rotation.y = INITIAL_EARTH_ROT_Y;
                 auroraMesh.rotation.y = INITIAL_EARTH_ROT_Y;
@@ -3431,6 +3575,7 @@
             document.getElementById('toggle-clouds').addEventListener('click', () => {
                 cloudsVisible = !cloudsVisible;
                 cloudsMesh.visible = cloudsVisible;
+                stormFlashMesh.visible = cloudsVisible && hasStormCells;
                 earthShaderMaterial.uniforms.cloudsEnabled.value = cloudsVisible ? 1.0 : 0.0;
                 document.getElementById('clouds-status').className = cloudsVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
                 showNotification('Слой облаков', cloudsVisible ? 'Облака и тени активны' : 'Облака скрыты', 'fa-cloud');
@@ -3629,6 +3774,7 @@
 
                 earthShaderMaterial.uniforms.uTime.value = elapsedTime;
                 cloudsShaderMaterial.uniforms.uTime.value = elapsedTime;
+                stormFlashMaterial.uniforms.uTime.value = elapsedTime;
                 auroraMaterial.uniforms.uTime.value = elapsedTime;
                 starsMat.uniforms.uTime.value = elapsedTime;
 
@@ -3657,6 +3803,7 @@
                     const rotSpeedMultiplier = timeLapseSpeed > 0 ? Math.min(8.0, 1.0 + timeLapseSpeed / 14400) : 1.0;
                     earthMesh.rotation.y += delta * 0.025 * rotSpeedMultiplier;
                     cloudsMesh.rotation.y += delta * 0.030 * rotSpeedMultiplier;
+                    stormFlashMesh.rotation.y = earthMesh.rotation.y;
                     radarMesh.rotation.y = earthMesh.rotation.y;
                     atmosphereMesh.rotation.y = earthMesh.rotation.y;
                     auroraMesh.rotation.y = earthMesh.rotation.y;
