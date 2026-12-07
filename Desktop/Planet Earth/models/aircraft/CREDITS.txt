@@ -1,0 +1,14 @@
+Aircraft GLB assets
+
+These aircraft models are converted from Flightradar24/fr24-3d-models at
+commit dd53267690c6a4ecbb290a3acf0284333a5d68a9:
+https://github.com/Flightradar24/fr24-3d-models
+
+Included types:
+- Airbus A320, A321, A330-300, A350-900, A380
+- Boeing 737-800, 747-400, 747-8, 777-300, 787-9
+
+The upstream README credits FlightGear and FGMEMBERS. It states that these
+aircraft models are licensed under GPL-2.0. The models were converted from
+glTF 1.0 to glTF 2.0 using CesiumGS gltf-pipeline; geometry and textures are
+otherwise unchanged. See LICENSE-GPL-2.0.txt for the license text.

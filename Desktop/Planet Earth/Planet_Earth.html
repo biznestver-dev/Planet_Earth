@@ -399,7 +399,19 @@
                             <span id="iss-status" class="w-2 h-2 rounded-full bg-emerald-400"></span>
                         </button>
 
-                        <button id="toggle-live-clouds" title="Синхронизация облачности с реальной погодой Open-Meteo" class="px-3 py-2 rounded-xl border border-cyan-500/30 bg-cyan-500/20 text-cyan-200 text-xs font-medium flex items-center justify-between transition-all hover:bg-cyan-500/30">
+                        <button id="toggle-aircraft" title="Борта ADS-B; шлейф показывается на высоте от 8 км и скорости от 600 км/ч" class="px-3 py-2 rounded-xl border border-sky-500/30 bg-sky-500/20 text-sky-200 text-xs font-medium flex items-center justify-between transition-all hover:bg-sky-500/30">
+                            <span class="flex items-center gap-2"><i class="fa-solid fa-plane"></i> Самолеты</span>
+                            <span id="aircraft-status" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                        </button>
+
+                        <button id="toggle-aircraft-labels" title="Показывать или скрывать подписи бортов" class="px-3 py-2 rounded-xl border border-sky-500/30 bg-sky-500/20 text-sky-200 text-xs font-medium flex items-center justify-between transition-all hover:bg-sky-500/30">
+                            <span class="flex items-center gap-2"><i class="fa-solid fa-tag"></i> Метки бортов</span>
+                            <span id="aircraft-labels-status" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="toggle-live-clouds" title="Синхронизация облачности с реальной погодой Open-Meteo" class="col-span-2 px-3 py-2 rounded-xl border border-cyan-500/30 bg-cyan-500/20 text-cyan-200 text-xs font-medium flex items-center justify-between transition-all hover:bg-cyan-500/30">
                             <span class="flex items-center gap-2"><i class="fa-solid fa-satellite-dish"></i> Live-облака</span>
                             <span id="live-clouds-status" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                         </button>
@@ -486,6 +498,7 @@
 
     <!-- External Libraries: Three.js, OrbitControls & HDR Bloom Post-Processing -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
@@ -715,6 +728,8 @@
         let moonVisible = savedSettings.moon !== undefined ? savedSettings.moon : true;
         let labelsVisible = savedSettings.labels !== undefined ? savedSettings.labels : true;
         let issVisible = savedSettings.iss !== undefined ? savedSettings.iss : true;
+        let aircraftVisible = savedSettings.aircraft !== undefined ? savedSettings.aircraft : true;
+        let aircraftLabelsVisible = savedSettings.aircraftLabels !== undefined ? savedSettings.aircraftLabels : true;
         let terminatorVisible = savedSettings.terminator !== undefined ? savedSettings.terminator : false;
         let lightningVisible = savedSettings.lightning !== undefined ? savedSettings.lightning : true;
         let lightsIntensity = savedSettings.lights !== undefined ? savedSettings.lights : 1.0;
@@ -724,6 +739,13 @@
         window.onload = function () {
             const container = document.body;
             const loaderEl = document.getElementById('loader');
+            if (window.location.protocol === 'file:') {
+                showNotification(
+                    'Откройте через локальный сервер',
+                    'Для live-самолётов откройте http://127.0.0.1:4173/Planet_Earth.html',
+                    'fa-triangle-exclamation'
+                );
+            }
 
             const scene = new THREE.Scene();
             const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.03, 5000);
@@ -773,9 +795,10 @@
             }
 
             const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            const defaultCameraMinDistance = 0.04;
             controls.enableDamping = true;
             controls.dampingFactor = 0.05;
-            controls.minDistance = 0.04;
+            controls.minDistance = defaultCameraMinDistance;
             controls.maxDistance = 6.5;
             controls.rotateSpeed = 0.6;
             controls.zoomSpeed = 1.0;
@@ -784,11 +807,13 @@
             let targetCameraDir = null;
             let targetCameraDist = null;
             let isFollowingISS = false;
+            let followingAircraft = null;
             const desiredTarget = new THREE.Vector3(0, 0, 0);
 
             controls.addEventListener('start', () => {
                 targetCameraDir = null;
                 targetCameraDist = null;
+                followingAircraft = null;
                 if (isFollowingISS) {
                     isFollowingISS = false;
                 }
@@ -801,6 +826,8 @@
             document.getElementById('moon-status').className = moonVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('labels-status').className = labelsVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('iss-status').className = issVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
+            document.getElementById('aircraft-status').className = aircraftVisible ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse' : 'w-2 h-2 rounded-full bg-slate-500';
+            document.getElementById('aircraft-labels-status').className = aircraftLabelsVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('terminator-status').className = terminatorVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('lightning-status').className = lightningVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
 
@@ -2249,7 +2276,25 @@
             // =========================================================================
             const EARTH_RADIUS_KM = 6371.0;
             const GLOBE_RADIUS = 0.85;
+            const METERS_TO_WORLD_UNITS = GLOBE_RADIUS / (EARTH_RADIUS_KM * 1000);
+            const AIRCRAFT_REFERENCE_LENGTH_M = 39.5;
+            const AIRCRAFT_NORMALIZED_LENGTH = 0.062;
+            const AIRCRAFT_WORLD_SCALE = METERS_TO_WORLD_UNITS
+                * AIRCRAFT_REFERENCE_LENGTH_M / AIRCRAFT_NORMALIZED_LENGTH;
             const ISS_VISUAL_SCALE = 0.014;
+
+            function getAircraftWorldRadius(altitudeKm) {
+                return GLOBE_RADIUS * (1 + Math.max(0, altitudeKm) / EARTH_RADIUS_KM);
+            }
+
+            function getTelemetryReceivedAt(state) {
+                const timestampMs = state.ts === null || state.ts === undefined
+                    ? NaN
+                    : Number(state.ts);
+                if (!Number.isFinite(timestampMs)) return performance.now();
+                const ageMs = Math.min(Math.max(0, Date.now() - timestampMs), 60000);
+                return performance.now() - ageMs;
+            }
 
             const issModal = document.getElementById('iss-modal');
             const issModalCard = document.getElementById('iss-modal-card');
@@ -2890,7 +2935,7 @@
                         controls.target.add(deltaTarget);
                         camera.position.add(deltaTarget);
                     }
-                } else {
+                } else if (!followingAircraft) {
                     desiredTarget.set(0, 0, 0);
                     if (controls.target.lengthSq() > 0.000001) {
                         controls.target.lerp(desiredTarget, 1.0 - Math.exp(-deltaSec * 6.0));
@@ -3144,6 +3189,596 @@
             }
             renderCityLabels();
 
+            // Live aircraft layer from OpenSky ADS-B telemetry
+            const aircraftMarkers = [];
+            const aircraftByIcao = new Map();
+            let aircraftFetchInProgress = false;
+            const aircraftPaintMaterial = new THREE.MeshStandardMaterial({
+                color: 0xf1f5f9,
+                metalness: 0.18,
+                roughness: 0.52,
+                emissive: 0x1e293b,
+                emissiveIntensity: 0.12,
+                side: THREE.DoubleSide
+            });
+            const aircraftLiveryMaterials = [0x2563eb, 0xdc2626, 0xf59e0b, 0x0f766e, 0x7c3aed].map(color =>
+                new THREE.MeshStandardMaterial({ color, metalness: 0.24, roughness: 0.48, side: THREE.DoubleSide })
+            );
+            const aircraftWingShape = new THREE.Shape();
+            aircraftWingShape.moveTo(0.004, 0.008);
+            aircraftWingShape.lineTo(0.028, -0.008);
+            aircraftWingShape.lineTo(0.027, -0.015);
+            aircraftWingShape.lineTo(0.004, -0.004);
+            aircraftWingShape.lineTo(-0.004, -0.004);
+            aircraftWingShape.lineTo(-0.027, -0.015);
+            aircraftWingShape.lineTo(-0.028, -0.008);
+            aircraftWingShape.closePath();
+            const aircraftWingGeometry = new THREE.ExtrudeGeometry(aircraftWingShape, {
+                depth: 0.0018,
+                bevelEnabled: true,
+                bevelSegments: 1,
+                steps: 1,
+                bevelSize: 0.0007,
+                bevelThickness: 0.0006
+            });
+            aircraftWingGeometry.translate(0, 0, -0.0009);
+
+            const aircraftTailShape = new THREE.Shape();
+            aircraftTailShape.moveTo(0.003, -0.018);
+            aircraftTailShape.lineTo(0.014, -0.026);
+            aircraftTailShape.lineTo(0.013, -0.030);
+            aircraftTailShape.lineTo(0.002, -0.026);
+            aircraftTailShape.lineTo(-0.002, -0.026);
+            aircraftTailShape.lineTo(-0.013, -0.030);
+            aircraftTailShape.lineTo(-0.014, -0.026);
+            aircraftTailShape.lineTo(-0.003, -0.018);
+            aircraftTailShape.closePath();
+            const aircraftTailGeometry = new THREE.ExtrudeGeometry(aircraftTailShape, {
+                depth: 0.0015,
+                bevelEnabled: false
+            });
+            aircraftTailGeometry.translate(0, 0, -0.00075);
+
+            const aircraftFuselageGeometry = new THREE.LatheGeometry([
+                new THREE.Vector2(0, -0.031),
+                new THREE.Vector2(0.0015, -0.029),
+                new THREE.Vector2(0.0028, -0.018),
+                new THREE.Vector2(0.0036, -0.004),
+                new THREE.Vector2(0.0036, 0.010),
+                new THREE.Vector2(0.0030, 0.019),
+                new THREE.Vector2(0.0018, 0.026),
+                new THREE.Vector2(0, 0.031)
+            ], 16);
+            const aircraftEngineGeometry = new THREE.CylinderGeometry(0.0017, 0.0022, 0.013, 8);
+            const aircraftEngineInletGeometry = new THREE.CylinderGeometry(0.00155, 0.00155, 0.0006, 12);
+            const aircraftEngineExhaustGeometry = new THREE.CylinderGeometry(0.00125, 0.00155, 0.001, 12);
+            const aircraftWindowGeometry = new THREE.BoxGeometry(0.0003, 0.001, 0.00065);
+            const aircraftEngineMaterial = new THREE.MeshStandardMaterial({
+                color: 0xcbd5e1,
+                metalness: 0.34,
+                roughness: 0.46
+            });
+            const aircraftEngineInletMaterial = new THREE.MeshBasicMaterial({ color: 0x111827 });
+            const aircraftEngineExhaustMaterial = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.34 });
+            const aircraftWindowMaterial = new THREE.MeshBasicMaterial({ color: 0x0c4a6e });
+            const aircraftRedLightMaterial = new THREE.MeshBasicMaterial({ color: 0xff2020, toneMapped: false });
+            const aircraftGreenLightMaterial = new THREE.MeshBasicMaterial({ color: 0x00ff55, toneMapped: false });
+            const aircraftWhiteLightMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+            const aircraftLightGeometry = new THREE.SphereGeometry(0.00016, 8, 8);
+            const aircraftModelLoader = new THREE.GLTFLoader();
+            const aircraftModelTemplates = new Map();
+            const aircraftModelRequests = new Map();
+            const failedAircraftModels = new Set();
+            const aircraftModelDefinitions = {
+                B736: { file: 'b738.glb', referenceLength: 39.5, length: 31.2 },
+                B737: { file: 'b738.glb', referenceLength: 39.5, length: 33.6 },
+                B738: { file: 'b738.glb', referenceLength: 39.5, length: 39.5 },
+                B739: { file: 'b738.glb', referenceLength: 39.5, length: 42.1 },
+                B38M: { file: 'b738.glb', referenceLength: 39.5, length: 39.5 },
+                B39M: { file: 'b738.glb', referenceLength: 39.5, length: 42.2 },
+                B744: { file: 'b744.glb', referenceLength: 70.7, length: 70.7 },
+                B748: { file: 'b748.glb', referenceLength: 76.3, length: 76.3 },
+                B772: { file: 'b773.glb', referenceLength: 73.9, length: 63.7 },
+                B77L: { file: 'b773.glb', referenceLength: 73.9, length: 63.7 },
+                B773: { file: 'b773.glb', referenceLength: 73.9, length: 73.9 },
+                B77W: { file: 'b773.glb', referenceLength: 73.9, length: 73.9 },
+                B788: { file: 'b789.glb', referenceLength: 62.8, length: 56.7 },
+                B789: { file: 'b789.glb', referenceLength: 62.8, length: 62.8 },
+                B78X: { file: 'b789.glb', referenceLength: 62.8, length: 68.3 },
+                A318: { file: 'a320.glb', referenceLength: 37.6, length: 31.4 },
+                A319: { file: 'a320.glb', referenceLength: 37.6, length: 33.8 },
+                A320: { file: 'a320.glb', referenceLength: 37.6, length: 37.6 },
+                A20N: { file: 'a320.glb', referenceLength: 37.6, length: 37.6 },
+                A321: { file: 'a321.glb', referenceLength: 44.5, length: 44.5 },
+                A21N: { file: 'a321.glb', referenceLength: 44.5, length: 44.5 },
+                A332: { file: 'a333.glb', referenceLength: 63.7, length: 58.8 },
+                A333: { file: 'a333.glb', referenceLength: 63.7, length: 63.7 },
+                A359: { file: 'a359.glb', referenceLength: 66.8, length: 66.8 },
+                A35K: { file: 'a359.glb', referenceLength: 66.8, length: 73.8 },
+                A388: { file: 'a380.glb', referenceLength: 72.7, length: 72.7 }
+            };
+
+            function getAircraftModelDefinition(type) {
+                const code = String(type || '').trim().toUpperCase().replace(/[\s-]/g, '');
+                return aircraftModelDefinitions[code] || null;
+            }
+
+            function loadAircraftModelTemplate(definition) {
+                if (aircraftModelTemplates.has(definition.file)) {
+                    return Promise.resolve(aircraftModelTemplates.get(definition.file));
+                }
+                if (aircraftModelRequests.has(definition.file)) {
+                    return aircraftModelRequests.get(definition.file);
+                }
+
+                const request = new Promise((resolve, reject) => {
+                    aircraftModelLoader.load(`/models/aircraft/${definition.file}`, gltf => {
+                        const oriented = new THREE.Group();
+                        oriented.rotation.x = Math.PI / 2;
+                        oriented.add(gltf.scene);
+                        oriented.updateMatrixWorld(true);
+                        const bounds = new THREE.Box3().setFromObject(oriented);
+                        const dimensions = bounds.getSize(new THREE.Vector3());
+                        if (!Number.isFinite(dimensions.y) || dimensions.y <= 0) {
+                            reject(new Error(`Invalid dimensions in ${definition.file}`));
+                            return;
+                        }
+
+                        const centered = new THREE.Group();
+                        centered.position.copy(bounds.getCenter(new THREE.Vector3())).negate();
+                        centered.add(oriented);
+                        const template = new THREE.Group();
+                        const modelLength = AIRCRAFT_NORMALIZED_LENGTH
+                            * definition.referenceLength / AIRCRAFT_REFERENCE_LENGTH_M;
+                        template.scale.setScalar(modelLength / dimensions.y);
+                        template.add(centered);
+                        aircraftModelTemplates.set(definition.file, template);
+                        resolve(template);
+                    }, undefined, reject);
+                }).finally(() => {
+                    aircraftModelRequests.delete(definition.file);
+                });
+                aircraftModelRequests.set(definition.file, request);
+                return request;
+            }
+
+            function updateAircraftModel(marker) {
+                const definition = getAircraftModelDefinition(marker.type);
+                const modelKey = definition ? `${definition.file}:${definition.length}` : '';
+                if (marker.aircraft.userData.requestedModelKey === modelKey) return;
+                marker.aircraft.userData.requestedModelKey = modelKey;
+                const proceduralModel = marker.aircraft.userData.proceduralModel;
+                const modelScale = definition ? definition.length / AIRCRAFT_REFERENCE_LENGTH_M : 1;
+                proceduralModel.scale.setScalar(modelScale);
+                marker.aircraft.userData.navigationLights.scale.setScalar(modelScale);
+                if (!definition) {
+                    marker.aircraft.userData.loadedModel?.removeFromParent();
+                    marker.aircraft.userData.loadedModel = null;
+                    proceduralModel.visible = true;
+                    return;
+                }
+                if (failedAircraftModels.has(definition.file)) return;
+
+                loadAircraftModelTemplate(definition).then(template => {
+                    if (aircraftByIcao.get(marker.icao) !== marker
+                        || marker.aircraft.userData.requestedModelKey !== modelKey) return;
+
+                    const model = template.clone(true);
+                    model.scale.multiplyScalar(definition.length / definition.referenceLength);
+                    model.traverse(part => {
+                        if (part.isMesh) part.renderOrder = 3;
+                    });
+                    marker.aircraft.userData.loadedModel?.removeFromParent();
+                    marker.aircraft.userData.loadedModel = model;
+                    marker.aircraft.add(model);
+                    proceduralModel.visible = false;
+                }).catch(error => {
+                    if (!failedAircraftModels.has(definition.file)) {
+                        failedAircraftModels.add(definition.file);
+                        console.error(`Unable to load aircraft model ${definition.file}`, error);
+                    }
+                });
+            }
+
+            function createAircraftModel(icao, type) {
+                const model = new THREE.Group();
+                const proceduralModel = new THREE.Group();
+                model.add(proceduralModel);
+                const modelDefinition = getAircraftModelDefinition(type);
+                const wings = new THREE.Mesh(aircraftWingGeometry, aircraftPaintMaterial);
+                const tailplane = new THREE.Mesh(aircraftTailGeometry, aircraftPaintMaterial);
+                const fuselage = new THREE.Mesh(aircraftFuselageGeometry, aircraftPaintMaterial);
+                let liveryHash = 0;
+                for (let i = 0; i < icao.length; i++) liveryHash = (liveryHash * 31 + icao.charCodeAt(i)) | 0;
+                const liveryIndex = (liveryHash >>> 0) % aircraftLiveryMaterials.length;
+                const fin = new THREE.Mesh(aircraftTailGeometry, aircraftLiveryMaterials[liveryIndex]);
+                fin.rotation.y = Math.PI / 2;
+                fin.position.z = 0.0145;
+                proceduralModel.add(wings, tailplane, fuselage, fin);
+
+                [-1, 1].forEach(side => {
+                    const engine = new THREE.Mesh(aircraftEngineGeometry, aircraftEngineMaterial);
+                    engine.position.set(side * 0.0105, -0.009, -0.0028);
+                    const inlet = new THREE.Mesh(aircraftEngineInletGeometry, aircraftEngineInletMaterial);
+                    inlet.position.set(side * 0.0105, -0.0025, -0.0028);
+                    const exhaust = new THREE.Mesh(aircraftEngineExhaustGeometry, aircraftEngineExhaustMaterial);
+                    exhaust.position.set(side * 0.0105, -0.0157, -0.0028);
+                    proceduralModel.add(engine, inlet, exhaust);
+                });
+
+                const cockpit = new THREE.Mesh(aircraftWindowGeometry, aircraftWindowMaterial);
+                cockpit.scale.set(8, 3.4, 3.2);
+                cockpit.position.set(0, 0.022, 0.0032);
+                proceduralModel.add(cockpit);
+
+                const cabinWindows = new THREE.InstancedMesh(aircraftWindowGeometry, aircraftWindowMaterial, 24);
+                const windowTransform = new THREE.Object3D();
+                let windowIndex = 0;
+                [-1, 1].forEach(side => {
+                    for (let i = 0; i < 12; i++) {
+                        windowTransform.position.set(side * 0.00305, -0.016 + i * 0.00255, 0.00075);
+                        windowTransform.rotation.set(0, 0, 0);
+                        windowTransform.scale.set(1, 1, 1);
+                        windowTransform.updateMatrix();
+                        cabinWindows.setMatrixAt(windowIndex++, windowTransform.matrix);
+                    }
+                });
+                cabinWindows.instanceMatrix.needsUpdate = true;
+                proceduralModel.add(cabinWindows);
+
+                const redLight = new THREE.Mesh(aircraftLightGeometry, aircraftRedLightMaterial);
+                redLight.position.set(-0.027, -0.012, 0.002);
+                const greenLight = new THREE.Mesh(aircraftLightGeometry, aircraftGreenLightMaterial);
+                greenLight.position.set(0.027, -0.012, 0.002);
+                const whiteStrobeLeft = new THREE.Mesh(aircraftLightGeometry, aircraftWhiteLightMaterial);
+                whiteStrobeLeft.position.set(-0.024, -0.010, 0.004);
+                const whiteStrobeRight = new THREE.Mesh(aircraftLightGeometry, aircraftWhiteLightMaterial);
+                whiteStrobeRight.position.set(0.024, -0.010, 0.004);
+                const redBeaconTop = new THREE.Mesh(aircraftLightGeometry, aircraftRedLightMaterial);
+                redBeaconTop.position.set(0, -0.006, 0.005);
+                const redBeaconBottom = new THREE.Mesh(aircraftLightGeometry, aircraftRedLightMaterial);
+                redBeaconBottom.position.set(0, -0.006, -0.004);
+                const navigationLights = new THREE.Group();
+                const modelScale = modelDefinition
+                    ? modelDefinition.length / AIRCRAFT_REFERENCE_LENGTH_M
+                    : 1;
+                proceduralModel.scale.setScalar(modelScale);
+                navigationLights.scale.setScalar(modelScale);
+                navigationLights.add(redLight, greenLight, whiteStrobeLeft, whiteStrobeRight, redBeaconTop, redBeaconBottom);
+                model.add(navigationLights);
+                model.userData.navLights = { whiteStrobeLeft, whiteStrobeRight, redBeaconTop, redBeaconBottom };
+                model.userData.navigationLights = navigationLights;
+                model.userData.lightPhase = ((liveryHash >>> 0) % 1000) / 1000;
+                model.userData.proceduralModel = proceduralModel;
+                model.traverse(part => {
+                    if (part.isMesh) part.renderOrder = 4;
+                });
+                model.scale.setScalar(AIRCRAFT_WORLD_SCALE);
+                return model;
+            }
+
+            function updateAircraftNavigationLights(elapsedTime) {
+                aircraftMarkers.forEach(marker => {
+                    const lights = marker.aircraft.userData.navLights;
+                    const lightPhase = (elapsedTime + marker.aircraft.userData.lightPhase) % 1;
+                    const strobeOn = lightPhase < 0.07 || (lightPhase > 0.14 && lightPhase < 0.21);
+                    const beaconOn = lightPhase < 0.12 || (lightPhase > 0.24 && lightPhase < 0.36);
+                    lights.whiteStrobeLeft.visible = strobeOn;
+                    lights.whiteStrobeRight.visible = strobeOn;
+                    lights.redBeaconTop.visible = beaconOn;
+                    lights.redBeaconBottom.visible = beaconOn;
+                });
+            }
+
+            const contrailLayers = [
+                { sideOffset: 0, baseWidth: 50 * METERS_TO_WORLD_UNITS, spread: 1500 * METERS_TO_WORLD_UNITS, opacity: 0.48, color: 0xf8fbff },
+                { sideOffset: -80 * METERS_TO_WORLD_UNITS, baseWidth: 25 * METERS_TO_WORLD_UNITS, spread: 1700 * METERS_TO_WORLD_UNITS, opacity: 0.24, color: 0xe7f3ff },
+                { sideOffset: 90 * METERS_TO_WORLD_UNITS, baseWidth: 25 * METERS_TO_WORLD_UNITS, spread: 1600 * METERS_TO_WORLD_UNITS, opacity: 0.2, color: 0xffffff }
+            ];
+            const contrailMaterials = contrailLayers.map(layer => new THREE.ShaderMaterial({
+                uniforms: {
+                    uColor: { value: new THREE.Color(layer.color) },
+                    uOpacity: { value: layer.opacity }
+                },
+                vertexShader: `
+                    attribute float aSide;
+                    attribute float aFade;
+                    varying float vSide;
+                    varying float vFade;
+                    void main() {
+                        vSide = aSide;
+                        vFade = aFade;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec3 uColor;
+                    uniform float uOpacity;
+                    varying float vSide;
+                    varying float vFade;
+                    void main() {
+                        float softEdge = exp(-vSide * vSide * 3.8);
+                        float alpha = uOpacity * vFade * softEdge;
+                        if (alpha < 0.008) discard;
+                        gl_FragColor = vec4(uColor, alpha);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+                toneMapped: false
+            }));
+
+            function getLiveAircraftPosition(marker) {
+                const elapsedSeconds = Math.min(
+                    Math.max(0, (performance.now() - marker.telemetryReceivedAt) / 1000),
+                    60
+                );
+                const angularDistance = marker.velocityKmh / 3.6 * elapsedSeconds
+                    / (EARTH_RADIUS_KM * 1000);
+                const startLat = THREE.MathUtils.degToRad(marker.lat);
+                const startLon = THREE.MathUtils.degToRad(marker.lon);
+                const bearing = THREE.MathUtils.degToRad(marker.heading);
+                const endLat = Math.asin(
+                    Math.sin(startLat) * Math.cos(angularDistance)
+                    + Math.cos(startLat) * Math.sin(angularDistance) * Math.cos(bearing)
+                );
+                const endLon = startLon + Math.atan2(
+                    Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(startLat),
+                    Math.cos(angularDistance) - Math.sin(startLat) * Math.sin(endLat)
+                );
+
+                return {
+                    lat: THREE.MathUtils.radToDeg(endLat),
+                    lon: ((THREE.MathUtils.radToDeg(endLon) + 540) % 360) - 180,
+                    altitudeKm: Math.max(
+                        0,
+                        marker.altitudeKm + marker.verticalSpeedMs * elapsedSeconds / 1000
+                    )
+                };
+            }
+
+            function getAircraftCameraFrame(marker) {
+                const target = marker.aircraft.getWorldPosition(new THREE.Vector3());
+                const worldQuaternion = marker.aircraft.getWorldQuaternion(new THREE.Quaternion());
+                const radial = target.clone().normalize();
+                const forward = new THREE.Vector3(0, 1, 0)
+                    .applyQuaternion(worldQuaternion)
+                    .normalize();
+                const cameraPosition = target.clone()
+                    .addScaledVector(radial, 350 * METERS_TO_WORLD_UNITS)
+                    .addScaledVector(forward, -350 * METERS_TO_WORLD_UNITS);
+                return { target, cameraPosition };
+            }
+
+            function focusAircraft(marker) {
+                followingAircraft = marker;
+                isFollowingISS = false;
+                targetCameraDir = null;
+                targetCameraDist = null;
+                controls.minDistance = 5 * METERS_TO_WORLD_UNITS;
+                const frame = getAircraftCameraFrame(marker);
+                controls.target.copy(frame.target);
+                camera.position.copy(frame.cameraPosition);
+                controls.update();
+            }
+
+            function updateAircraftFollowCamera(deltaSeconds) {
+                if (!followingAircraft) return;
+                if (aircraftByIcao.get(followingAircraft.icao) !== followingAircraft) {
+                    followingAircraft = null;
+                    return;
+                }
+
+                const frame = getAircraftCameraFrame(followingAircraft);
+                const alpha = 1.0 - Math.exp(-deltaSeconds * 6.0);
+                camera.position.lerp(frame.cameraPosition, alpha);
+                controls.target.lerp(frame.target, alpha);
+            }
+
+            function updateAircraftContrail(marker) {
+                const livePosition = getLiveAircraftPosition(marker);
+                marker.hasContrail = livePosition.altitudeKm >= 8 && marker.velocityKmh >= 600;
+                marker.trail.visible = marker.hasContrail;
+                if (!marker.hasContrail) return;
+
+                const latRad = THREE.MathUtils.degToRad(livePosition.lat);
+                const lonRad = THREE.MathUtils.degToRad(livePosition.lon);
+                const normal = latLonToVector3(livePosition.lat, livePosition.lon, 1, new THREE.Vector3()).normalize();
+                const north = new THREE.Vector3(
+                    -Math.sin(latRad) * Math.cos(lonRad),
+                    Math.cos(latRad),
+                    Math.sin(latRad) * Math.sin(lonRad)
+                );
+                const east = new THREE.Vector3(-Math.sin(lonRad), 0, -Math.cos(lonRad));
+                const headingRad = THREE.MathUtils.degToRad(marker.heading);
+                const forward = north.multiplyScalar(Math.cos(headingRad))
+                    .add(east.multiplyScalar(Math.sin(headingRad))).normalize();
+                const right = forward.clone().cross(normal).normalize();
+                const radius = getAircraftWorldRadius(livePosition.altitudeKm);
+                const trailAngle = 1000 / EARTH_RADIUS_KM;
+                const segments = 64;
+
+                marker.trail.children.forEach((ribbon, layerIndex) => {
+                    const layer = contrailLayers[layerIndex];
+                    const points = [];
+                    const sides = [];
+                    const fades = [];
+                    for (let i = 0; i <= segments; i++) {
+                        const age = i / segments;
+                        const angle = trailAngle * age + 0.0015;
+                        const shear = Math.sin(age * 5 + marker.aircraft.userData.lightPhase * Math.PI * 2)
+                            * age * 200 * METERS_TO_WORLD_UNITS;
+                        const center = normal.clone().multiplyScalar(Math.cos(angle))
+                            .add(forward.clone().multiplyScalar(-Math.sin(angle)))
+                            .add(right.clone().multiplyScalar(layer.sideOffset * age + shear))
+                            .normalize()
+                            .multiplyScalar(radius);
+                        const width = layer.baseWidth + age * layer.spread;
+                        points.push(center.clone().add(right.clone().multiplyScalar(-width)));
+                        points.push(center.clone().add(right.clone().multiplyScalar(width)));
+                        const fade = Math.pow(1 - age, 0.55);
+                        sides.push(-1, 1);
+                        fades.push(fade, fade);
+                    }
+                    const geometry = new THREE.BufferGeometry();
+                    geometry.setFromPoints(points);
+                    geometry.setAttribute('aSide', new THREE.Float32BufferAttribute(sides, 1));
+                    geometry.setAttribute('aFade', new THREE.Float32BufferAttribute(fades, 1));
+                    const indices = [];
+                    for (let i = 0; i < segments; i++) {
+                        const start = i * 2;
+                        indices.push(start, start + 1, start + 2, start + 1, start + 3, start + 2);
+                    }
+                    geometry.setIndex(indices);
+                    geometry.computeBoundingSphere();
+                    ribbon.geometry.dispose();
+                    ribbon.geometry = geometry;
+                });
+            }
+
+            async function syncLiveAircraft(silent = true) {
+                if (aircraftFetchInProgress) return;
+                aircraftFetchInProgress = true;
+                try {
+                    const response = await fetch('/api/aircraft', { cache: 'no-store' });
+                    if (!response.ok) throw new Error('Aircraft proxy HTTP ' + response.status);
+                    const payload = await response.json();
+                    const seenCells = new Set();
+                    const states = [];
+                    (Array.isArray(payload.ac) ? payload.ac : []).forEach(state => {
+                        if (!Number.isFinite(state.lat) || !Number.isFinite(state.lon)) return;
+                        const cell = `${Math.floor((state.lat + 90) / 5)}:${Math.floor((state.lon + 180) / 5)}`;
+                        if (seenCells.has(cell) || states.length >= 90) return;
+                        seenCells.add(cell);
+                        states.push(state);
+                    });
+
+                    const activeIcaos = new Set();
+                    states.forEach((state) => {
+                        const icao = state.hex;
+                        const lon = state.lon;
+                        const lat = state.lat;
+                        const barometricFeet = state.alt_baro === null || state.alt_baro === undefined ? NaN : Number(state.alt_baro);
+                        const geometricFeet = state.alt_geom === null || state.alt_geom === undefined
+                            ? NaN
+                            : Number(state.alt_geom);
+                        const altitudeFeet = Number.isFinite(geometricFeet)
+                            ? geometricFeet
+                            : Number.isFinite(barometricFeet) ? barometricFeet : 0;
+                        const altitudeKm = (altitudeFeet * 0.3048) / 1000;
+                        const velocityMs = (state.gs || 0) * 0.514444;
+                        const verticalSpeedMs = Number.isFinite(Number(state.vr)) ? Number(state.vr) : 0;
+                        const telemetryReceivedAt = getTelemetryReceivedAt(state);
+                        const heading = state.track || 0;
+                        const callsign = (state.flight || '').trim() || icao.toUpperCase();
+                        const country = state.r || '';
+                        const aircraftType = state.t || 'самолет';
+                        const aircraftDescription = [state.manufacturer, state.model].filter(Boolean).join(' ') || aircraftType;
+                        activeIcaos.add(icao);
+
+                        let marker = aircraftByIcao.get(icao);
+                        if (!marker) {
+                            const el = document.createElement('div');
+                            el.className = 'city-label pointer-events-auto bg-slate-950/85 hover:border-sky-300 border border-sky-400/45 px-1.5 py-1 rounded-lg shadow-xl backdrop-blur-md flex items-center gap-1 text-[10px] text-sky-100';
+                            el.innerHTML = `<i class="fa-solid fa-plane text-sky-300"></i><span class="font-bold font-mono aircraft-callsign"></span>`;
+                            el.onclick = () => {
+                                const livePosition = getLiveAircraftPosition(marker);
+                                focusAircraft(marker);
+                                showNotification(
+                                    'Слежение за бортом',
+                                    `${marker.callsign} • ${marker.description} • ${livePosition.altitudeKm.toFixed(1)} км • ${Math.round(marker.velocityKmh)} км/ч. Чтобы скрыть подписи, выключите «Метки бортов».`,
+                                    'fa-plane'
+                                );
+                            };
+                            labelsContainer.appendChild(el);
+                            const aircraft = createAircraftModel(icao, aircraftType);
+                            earthMesh.add(aircraft);
+                            const trail = new THREE.Group();
+                            contrailMaterials.forEach(material => {
+                                const ribbon = new THREE.Mesh(new THREE.BufferGeometry(), material);
+                                ribbon.renderOrder = 3;
+                                trail.add(ribbon);
+                            });
+                            earthMesh.add(trail);
+                            marker = {
+                                icao,
+                                element: el,
+                                aircraft,
+                                trail,
+                                lat,
+                                lon,
+                                altitudeKm,
+                                verticalSpeedMs,
+                                telemetryReceivedAt,
+                                heading: heading || 0,
+                                callsign,
+                                country,
+                                type: aircraftType,
+                                description: aircraftDescription,
+                                velocityKmh: velocityMs * 3.6
+                            };
+                            aircraftByIcao.set(icao, marker);
+                            aircraftMarkers.push(marker);
+                        } else {
+                            marker.lat = lat;
+                            marker.lon = lon;
+                            marker.altitudeKm = altitudeKm;
+                            marker.verticalSpeedMs = verticalSpeedMs;
+                            marker.telemetryReceivedAt = telemetryReceivedAt;
+                            marker.heading = heading || marker.heading;
+                            marker.callsign = callsign;
+                            marker.country = country;
+                            marker.type = aircraftType;
+                            marker.description = aircraftDescription;
+                            marker.velocityKmh = velocityMs * 3.6;
+                            marker.aircraft.scale.setScalar(AIRCRAFT_WORLD_SCALE);
+                        }
+
+                        updateAircraftModel(marker);
+                        updateAircraftContrail(marker);
+                        marker.element.querySelector('.aircraft-callsign').innerText = callsign;
+                        marker.element.title = `${callsign} • ${aircraftDescription} • ${aircraftType} • ${country} • ${altitudeKm.toFixed(1)} км • ${Math.round(velocityMs * 3.6)} км/ч • Нажмите, чтобы приблизить`;
+                        const icon = marker.element.querySelector('i');
+                        if (icon) icon.style.transform = `rotate(${marker.heading - 45}deg)`;
+                    });
+
+                    for (let i = aircraftMarkers.length - 1; i >= 0; i--) {
+                        const marker = aircraftMarkers[i];
+                        if (!activeIcaos.has(marker.icao)) {
+                            marker.element.remove();
+                            marker.aircraft.removeFromParent();
+                            marker.trail.traverse(part => {
+                                if (part.isMesh) part.geometry.dispose();
+                            });
+                            marker.trail.removeFromParent();
+                            if (followingAircraft === marker) followingAircraft = null;
+                            aircraftByIcao.delete(marker.icao);
+                            aircraftMarkers.splice(i, 1);
+                        }
+                    }
+
+                    aircraftMarkers.forEach(marker => {
+                        marker.element.style.display = aircraftVisible && aircraftLabelsVisible ? 'flex' : 'none';
+                    });
+
+                    document.getElementById('aircraft-status').className = aircraftVisible
+                        ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse'
+                        : 'w-2 h-2 rounded-full bg-slate-500';
+                    if (!silent) showNotification('Live-самолеты', `Получены данные для ${states.length} бортов`, 'fa-plane');
+                } catch (error) {
+                    document.getElementById('aircraft-status').className = 'w-2 h-2 rounded-full bg-amber-400';
+                    if (!silent) showNotification('Самолеты недоступны', 'ADS-B источник временно не отвечает', 'fa-triangle-exclamation');
+                } finally {
+                    aircraftFetchInProgress = false;
+                }
+            }
+
+            syncLiveAircraft(true);
+            setInterval(() => {
+                if (isLiveTime && timeLapseSpeed === 0) syncLiveAircraft(true);
+            }, 30000);
+
             async function preloadCitiesWeather() {
                 try {
                     const lats = CITIES.map(c => c.lat.toFixed(4)).join(',');
@@ -3318,6 +3953,52 @@
                         issEl.style.display = 'none';
                     }
                 }
+
+                aircraftMarkers.forEach(marker => {
+                    if (!aircraftVisible || isInterfaceHidden) {
+                        marker.aircraft.visible = false;
+                        marker.trail.visible = false;
+                        marker.element.style.display = 'none';
+                        return;
+                    }
+                    const livePosition = getLiveAircraftPosition(marker);
+                    const radius = getAircraftWorldRadius(livePosition.altitudeKm);
+                    const latRad = THREE.MathUtils.degToRad(livePosition.lat);
+                    const lonRad = THREE.MathUtils.degToRad(livePosition.lon);
+                    const localPosition = latLonToVector3(livePosition.lat, livePosition.lon, radius, new THREE.Vector3());
+                    const normal = localPosition.clone().normalize();
+                    const north = new THREE.Vector3(
+                        -Math.sin(latRad) * Math.cos(lonRad),
+                        Math.cos(latRad),
+                        Math.sin(latRad) * Math.sin(lonRad)
+                    );
+                    const east = new THREE.Vector3(-Math.sin(lonRad), 0, -Math.cos(lonRad));
+                    const headingRad = THREE.MathUtils.degToRad(marker.heading);
+                    const forward = north.multiplyScalar(Math.cos(headingRad))
+                        .add(east.multiplyScalar(Math.sin(headingRad))).normalize();
+                    const right = forward.clone().cross(normal).normalize();
+                    marker.aircraft.position.copy(localPosition);
+                    marker.aircraft.quaternion.setFromRotationMatrix(
+                        new THREE.Matrix4().makeBasis(right, forward, normal)
+                    );
+                    tempVector.copy(localPosition).applyEuler(earthMesh.rotation);
+                    const facingDot = tempVector.clone().normalize().dot(camera.position.clone().normalize());
+                    if (facingDot > 0.05) {
+                        marker.aircraft.visible = true;
+                        marker.trail.visible = marker.hasContrail;
+
+                        const screenCoord = tempVector.clone().project(camera);
+                        const x = (screenCoord.x * 0.5 + 0.5) * window.innerWidth;
+                        const y = (screenCoord.y * -0.5 + 0.5) * window.innerHeight - 8;
+                        marker.element.style.display = aircraftLabelsVisible ? 'flex' : 'none';
+                        marker.element.style.left = `${x}px`;
+                        marker.element.style.top = `${y}px`;
+                    } else {
+                        marker.aircraft.visible = false;
+                        marker.trail.visible = false;
+                        marker.element.style.display = 'none';
+                    }
+                });
             }
 
             // Sliders & Time-Lapse Controls
@@ -3481,6 +4162,8 @@
                     moon: moonVisible,
                     labels: labelsVisible,
                     iss: issVisible,
+                    aircraft: aircraftVisible,
+                    aircraftLabels: aircraftLabelsVisible,
                     terminator: terminatorVisible,
                     lightning: lightningVisible,
                     lights: lightsIntensity,
@@ -3527,6 +4210,8 @@
                 if (!city) return;
 
                 isFollowingISS = false;
+                followingAircraft = null;
+                controls.minDistance = defaultCameraMinDistance;
                 const cityWorldPos = new THREE.Vector3();
                 latLonToVector3(city.lat, city.lon, 0.85, cityWorldPos);
                 cityWorldPos.applyEuler(earthMesh.rotation);
@@ -3544,6 +4229,8 @@
                     document.getElementById('iss-status').className = 'w-2 h-2 rounded-full bg-emerald-400';
                     saveSettings();
                 }
+                followingAircraft = null;
+                controls.minDistance = defaultCameraMinDistance;
                 isFollowingISS = enableFollow;
                 const issWorldPos = new THREE.Vector3();
                 issGroup.getWorldPosition(issWorldPos);
@@ -3562,6 +4249,8 @@
                     saveSettings();
                 }
                 isFollowingISS = false;
+                followingAircraft = null;
+                controls.minDistance = defaultCameraMinDistance;
                 const moonDir = moonMesh.position.clone().normalize();
                 const sideOffset = new THREE.Vector3(-moonDir.z, 0.18, moonDir.x).normalize().multiplyScalar(0.28);
                 targetCameraDir = moonDir.add(sideOffset).normalize();
@@ -3653,6 +4342,37 @@
                 if (issEl && !issVisible) issEl.style.display = 'none';
                 document.getElementById('iss-status').className = issVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
                 showNotification('МКС (ISS)', issVisible ? 'Модель станции активна' : 'МКС скрыта', 'fa-satellite');
+                saveSettings();
+            });
+
+            document.getElementById('toggle-aircraft').addEventListener('click', () => {
+                aircraftVisible = !aircraftVisible;
+                if (!aircraftVisible) {
+                    followingAircraft = null;
+                }
+                document.getElementById('aircraft-status').className = aircraftVisible ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse' : 'w-2 h-2 rounded-full bg-slate-500';
+                aircraftMarkers.forEach(marker => {
+                    marker.aircraft.visible = aircraftVisible;
+                    marker.trail.visible = aircraftVisible && marker.hasContrail;
+                    marker.element.style.display = aircraftVisible && aircraftLabelsVisible ? 'flex' : 'none';
+                });
+                showNotification('Live-самолеты', aircraftVisible ? 'Слой реальных бортов активен' : 'Самолеты скрыты', 'fa-plane');
+                saveSettings();
+            });
+
+            document.getElementById('toggle-aircraft-labels').addEventListener('click', () => {
+                aircraftLabelsVisible = !aircraftLabelsVisible;
+                document.getElementById('aircraft-labels-status').className = aircraftLabelsVisible
+                    ? 'w-2 h-2 rounded-full bg-emerald-400'
+                    : 'w-2 h-2 rounded-full bg-slate-500';
+                aircraftMarkers.forEach(marker => {
+                    marker.element.style.display = aircraftVisible && aircraftLabelsVisible ? 'flex' : 'none';
+                });
+                showNotification(
+                    'Метки бортов',
+                    aircraftLabelsVisible ? 'Подписи самолетов включены' : 'Подписи скрыты, модели и шлейфы продолжают отображаться',
+                    'fa-tag'
+                );
                 saveSettings();
             });
 
@@ -3808,12 +4528,19 @@
             const clock = new THREE.Clock();
             let frameCount = 0;
             let lastTime = performance.now();
+            let lastAircraftContrailUpdateAt = 0;
             const fpsCounter = document.getElementById('fps-counter');
 
             function animate() {
                 requestAnimationFrame(animate);
                 const delta = Math.min(clock.getDelta(), 0.1);
                 const elapsedTime = clock.elapsedTime;
+                const aircraftRenderTime = performance.now();
+
+                if (aircraftVisible && aircraftRenderTime - lastAircraftContrailUpdateAt >= 2000) {
+                    aircraftMarkers.forEach(updateAircraftContrail);
+                    lastAircraftContrailUpdateAt = aircraftRenderTime;
+                }
 
                 if (timeLapseSpeed > 0) {
                     simTimestamp += delta * timeLapseSpeed * 1000;
@@ -3826,6 +4553,7 @@
                 stormFlashMaterial.uniforms.uTime.value = elapsedTime;
                 auroraMaterial.uniforms.uTime.value = elapsedTime;
                 starsMat.uniforms.uTime.value = elapsedTime;
+                updateAircraftNavigationLights(elapsedTime);
 
                 if (beaconGroup.visible) {
                     const pulse = 1.0 + 0.35 * Math.sin(elapsedTime * 4.5);
@@ -3898,6 +4626,7 @@
                 starField.rotation.y = elapsedTime * 0.0002;
                 milkyWayMesh.rotation.y = galacticTilt.y + elapsedTime * 0.0002;
                 updateLabelsPosition();
+                updateAircraftFollowCamera(delta);
 
                 controls.update();
                 if (composer) {
