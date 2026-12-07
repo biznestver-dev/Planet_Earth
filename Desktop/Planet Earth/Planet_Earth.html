@@ -404,6 +404,13 @@
                             <span id="live-clouds-status" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                         </button>
                     </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="toggle-lightning" title="Имитация вспышек по данным о грозах и осадках" class="col-span-2 px-3 py-2 rounded-xl border border-violet-500/30 bg-violet-500/20 text-violet-200 text-xs font-medium flex items-center justify-between transition-all hover:bg-violet-500/30">
+                            <span class="flex items-center gap-2"><i class="fa-solid fa-bolt"></i> Молнии</span>
+                            <span id="lightning-status" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Expanded Cities Focus List -->
@@ -709,6 +716,7 @@
         let labelsVisible = savedSettings.labels !== undefined ? savedSettings.labels : true;
         let issVisible = savedSettings.iss !== undefined ? savedSettings.iss : true;
         let terminatorVisible = savedSettings.terminator !== undefined ? savedSettings.terminator : false;
+        let lightningVisible = savedSettings.lightning !== undefined ? savedSettings.lightning : true;
         let lightsIntensity = savedSettings.lights !== undefined ? savedSettings.lights : 1.0;
         let bumpScaleVal = savedSettings.bump !== undefined ? savedSettings.bump : 0.045;
         let specularIntensity = savedSettings.specular !== undefined ? savedSettings.specular : 1.0;
@@ -794,6 +802,7 @@
             document.getElementById('labels-status').className = labelsVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('iss-status').className = issVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
             document.getElementById('terminator-status').className = terminatorVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
+            document.getElementById('lightning-status').className = lightningVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
 
             // Procedural Deep-Sky Celestial Sphere
             const galacticTilt = new THREE.Euler(THREE.MathUtils.degToRad(62.87), THREE.MathUtils.degToRad(18.0), THREE.MathUtils.degToRad(28.0));
@@ -1518,20 +1527,6 @@
                         return fract(p.x * p.y);
                     }
 
-                    float boltPathX(vec2 cellId, float y) {
-                        float segment = floor(y * 6.0);
-                        float segmentT = fract(y * 6.0);
-                        float x0 = 0.28 + hash21(cellId + vec2(segment, 31.0)) * 0.44;
-                        float x1 = 0.28 + hash21(cellId + vec2(segment + 1.0, 31.0)) * 0.44;
-                        return mix(x0, x1, segmentT);
-                    }
-
-                    float segmentDistance(vec2 point, vec2 start, vec2 end) {
-                        vec2 line = end - start;
-                        float t = clamp(dot(point - start, line) / max(dot(line, line), 0.0001), 0.0, 1.0);
-                        return length(point - (start + line * t));
-                    }
-
                     void main() {
                         vec3 normal = normalize(vNormalWorld);
                         vec3 viewDir = normalize(cameraPosition - vWorldPos);
@@ -1544,45 +1539,17 @@
                         float cellSeed = hash21(cellId);
                         float cycle = 2.5 + cellSeed * 4.5;
                         float pulseTime = mod(uTime + hash21(cellId + vec2(17.0, 29.0)) * cycle, cycle);
-                        float flash = exp(-pulseTime * 18.0);
-                        flash += 0.45 * exp(-pow((pulseTime - 0.12) * 20.0, 2.0));
-
-                        float mainDistance = abs(cellPosition.x - boltPathX(cellId, cellPosition.y));
-                        float mainBolt = 1.0 - smoothstep(0.012, 0.035, mainDistance);
-                        float branchY = 0.24 + hash21(cellId + vec2(19.0, 7.0)) * 0.45;
-                        float branchX = boltPathX(cellId, branchY);
-                        float branchDirection = hash21(cellId + vec2(5.0, 13.0)) < 0.5 ? -1.0 : 1.0;
-                        float branchEndY = max(0.06, branchY - (0.14 + hash21(cellId + vec2(7.0, 11.0)) * 0.20));
-                        float branchEndX = clamp(branchX + branchDirection * 0.22, 0.05, 0.95);
-                        float branchDistance = segmentDistance(
-                            cellPosition,
-                            vec2(branchX, branchY),
-                            vec2(branchEndX, branchEndY)
-                        );
-                        float branch = 1.0 - smoothstep(0.008, 0.024, branchDistance);
-                        float branch2Y = 0.26 + hash21(cellId + vec2(23.0, 17.0)) * 0.45;
-                        float branch2X = boltPathX(cellId, branch2Y);
-                        float branch2Direction = hash21(cellId + vec2(11.0, 5.0)) < 0.5 ? -1.0 : 1.0;
-                        float branch2EndY = max(0.06, branch2Y - (0.08 + hash21(cellId + vec2(13.0, 19.0)) * 0.14));
-                        float branch2EndX = clamp(branch2X - branch2Direction * 0.14, 0.05, 0.95);
-                        float branch2Distance = segmentDistance(
-                            cellPosition,
-                            vec2(branch2X, branch2Y),
-                            vec2(branch2EndX, branch2EndY)
-                        );
-                        float branch2 = 1.0 - smoothstep(0.008, 0.024, branch2Distance);
-                        float edgeFade = smoothstep(0.0, 0.06, min(
+                        float cellEdge = smoothstep(0.0, 0.10, min(
                             min(cellPosition.x, 1.0 - cellPosition.x),
                             min(cellPosition.y, 1.0 - cellPosition.y)
                         ));
-                        float stroke = max(mainBolt, max(branch * 0.72, branch2 * 0.52)) * edgeFade;
-                        float halo = exp(-min(mainDistance, min(branchDistance, branch2Distance)) * 12.0) * 0.22;
-                        float flashStrength = storm * flash * night * horizon;
-                        float glow = flashStrength * (stroke * 1.5 + halo * 0.45);
-                        if (glow < 0.012) discard;
+                        float flash = exp(-pulseTime * 16.0);
+                        flash += 0.32 * exp(-pow((pulseTime - 0.13) * 18.0, 2.0));
+                        float cloudGlow = storm * cellEdge * flash * night * horizon;
+                        if (cloudGlow < 0.012) discard;
 
-                        vec3 color = vec3(0.12, 0.34, 1.0) * halo + vec3(0.88, 0.97, 1.0) * stroke * 1.5;
-                        gl_FragColor = vec4(color * flashStrength, glow * 0.22);
+                        vec3 flashColor = mix(vec3(0.24, 0.44, 0.78), vec3(0.78, 0.88, 1.0), clamp(flash, 0.0, 1.0));
+                        gl_FragColor = vec4(flashColor * cloudGlow * 0.55, cloudGlow * 0.22);
                     }
                 `,
                 transparent: true,
@@ -1745,7 +1712,7 @@
                     stormCtx.filter = 'none';
                     stormCtx.globalCompositeOperation = 'source-over';
                     hasStormCells = foundStormCells;
-                    stormFlashMesh.visible = cloudsVisible && hasStormCells;
+                    stormFlashMesh.visible = cloudsVisible && lightningVisible && hasStormCells;
 
                     try {
                         const rvMetaRes = await fetch('https://api.rainviewer.com/public/weather-maps.json');
@@ -1803,7 +1770,7 @@
                             stormCtx.drawImage(radarCanvas, 0, 0);
                             stormCtx.restore();
                             hasStormCells = hasStormCells || rData.data.some((value, index) => index % 4 === 3 && value > 32);
-                            stormFlashMesh.visible = cloudsVisible && hasStormCells;
+                            stormFlashMesh.visible = cloudsVisible && lightningVisible && hasStormCells;
 
                             liveCloudCtx.save();
                             liveCloudCtx.globalCompositeOperation = 'screen';
@@ -3494,6 +3461,7 @@
                     labels: labelsVisible,
                     iss: issVisible,
                     terminator: terminatorVisible,
+                    lightning: lightningVisible,
                     lights: lightsIntensity,
                     bump: bumpScaleVal,
                     specular: specularIntensity
@@ -3625,7 +3593,7 @@
             document.getElementById('toggle-clouds').addEventListener('click', () => {
                 cloudsVisible = !cloudsVisible;
                 cloudsMesh.visible = cloudsVisible;
-                stormFlashMesh.visible = cloudsVisible && hasStormCells;
+                stormFlashMesh.visible = cloudsVisible && lightningVisible && hasStormCells;
                 earthShaderMaterial.uniforms.cloudsEnabled.value = cloudsVisible ? 1.0 : 0.0;
                 document.getElementById('clouds-status').className = cloudsVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
                 showNotification('Слой облаков', cloudsVisible ? 'Облака и тени активны' : 'Облака скрыты', 'fa-cloud');
@@ -3685,6 +3653,16 @@
                 terminatorMesh.visible = terminatorVisible;
                 document.getElementById('terminator-status').className = terminatorVisible ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-slate-500';
                 showNotification('Линия терминатора', terminatorVisible ? 'Отображение включено' : 'Отключено', 'fa-circle-half-stroke');
+                saveSettings();
+            });
+
+            document.getElementById('toggle-lightning').addEventListener('click', () => {
+                lightningVisible = !lightningVisible;
+                stormFlashMesh.visible = cloudsVisible && lightningVisible && hasStormCells;
+                document.getElementById('lightning-status').className = lightningVisible
+                    ? 'w-2 h-2 rounded-full bg-emerald-400'
+                    : 'w-2 h-2 rounded-full bg-slate-500';
+                showNotification('Молнии', lightningVisible ? 'Вспышки включены' : 'Вспышки отключены', 'fa-bolt');
                 saveSettings();
             });
 
