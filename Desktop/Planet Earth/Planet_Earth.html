@@ -2537,20 +2537,6 @@
             issGroup.add(issBeacon);
             issGroup.scale.setScalar(ISS_VISUAL_SCALE);
 
-            const issOrbitPositions = new Float32Array(96 * 3);
-            const issOrbitGeometry = new THREE.BufferGeometry();
-            issOrbitGeometry.setAttribute('position', new THREE.BufferAttribute(issOrbitPositions, 3));
-            const issOrbitMaterial = new THREE.LineBasicMaterial({
-                color: 0xffb44d,
-                transparent: true,
-                opacity: 0.40,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false
-            });
-            const issOrbitLine = new THREE.LineLoop(issOrbitGeometry, issOrbitMaterial);
-            issOrbitLine.visible = issVisible;
-            scene.add(issOrbitLine);
-
             // =========================================================================
             // JITTER-FREE ORBITAL PROPAGATOR
             // =========================================================================
@@ -2655,17 +2641,6 @@
             function updateISSStateAndMesh(sunDirWorld, deltaSec = 0.016) {
                 const targetNow = computeISSTargetLocalState(simTimestamp);
                 const targetAhead = computeISSTargetLocalState(simTimestamp + 1000);
-
-                for (let i = 0; i < 96; i++) {
-                    const orbitTime = simTimestamp + (i / 96) * ISS_PERIOD_SEC * 1000;
-                    const orbitState = computeISSTargetLocalState(orbitTime);
-                    const orbitRadius = GLOBE_RADIUS * (1 + (orbitState.altitudeKm / EARTH_RADIUS_KM) * 0.45);
-                    const orbitPos = orbitState.unitDir.clone().multiplyScalar(orbitRadius).applyEuler(earthMesh.rotation);
-                    issOrbitPositions[i * 3] = orbitPos.x;
-                    issOrbitPositions[i * 3 + 1] = orbitPos.y;
-                    issOrbitPositions[i * 3 + 2] = orbitPos.z;
-                }
-                issOrbitGeometry.attributes.position.needsUpdate = true;
 
                 const blendAlpha = timeLapseSpeed > 0
                     ? 1.0
@@ -3489,7 +3464,6 @@
             document.getElementById('toggle-iss').addEventListener('click', () => {
                 issVisible = !issVisible;
                 issGroup.visible = issVisible;
-                issOrbitLine.visible = issVisible;
                 if (!issVisible) isFollowingISS = false;
                 const issEl = document.getElementById('iss-floating-label');
                 if (issEl && !issVisible) issEl.style.display = 'none';
