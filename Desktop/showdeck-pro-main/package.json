@@ -1,0 +1,79 @@
+{
+  "name": "showdeck-pro",
+  "version": "2.0.1",
+  "description": "ShowDeck Pro desktop presentation player",
+  "author": "OZ Production",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "prepare:app": "node scripts/prepare-app.cjs",
+    "prepare:vlc-runtime": "node scripts/prepare-vlc-runtime.cjs",
+    "build:css": "tailwindcss --config tailwind.config.cjs --input src/styles.css --output app-build/assets/app.css --minify",
+    "build": "npm run prepare:app && npm run build:css",
+    "start": "npm run build && electron .",
+    "dist:mac": "npm run build && npm run prepare:vlc-runtime && electron-builder --mac dmg --x64 --arm64 --publish never",
+    "dist:mac:arm64": "npm run build && npm run prepare:vlc-runtime -- --arch=arm64 && electron-builder --mac dmg --arm64 --publish never",
+    "dist:win": "npm run build && npm run prepare:vlc-runtime && electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "koffi": "3.3.7"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "4.10.38",
+    "tailwindcss": "3.4.17"
+  },
+  "overrides": {
+    "minimatch": ">=11.0.8",
+    "plist": ">=5.1.0",
+    "tar": ">=8.0.2"
+  },
+  "build": {
+    "appId": "com.ozproduction.showdeckpro",
+    "productName": "ShowDeck Pro",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "app-build/**/*",
+      "libvlc-output.cjs",
+      "main.cjs",
+      "preload.cjs",
+      "preload-output.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vlc-runtime",
+        "to": "vlc"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "target": [
+        "dmg"
+      ]
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
+  }
+}
